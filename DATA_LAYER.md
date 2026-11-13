@@ -79,3 +79,27 @@ Editar un tratamiento conserva sus dosis históricas; no genera ni borra eventos
 `DataModule` proporciona database, seis DAOs, reloj UTC y zona de negocio.
 `RepositoryModule` enlaza las cinco interfaces y la fuente remota de demostración.
 La database no permite consultas bloqueantes en el hilo principal.
+
+## Demostración temporal
+
+`Application.onCreate` ejecuta `DemoDataSeeder.seed()` en IO, sin bloquear la Activity.
+`demoInitialization: StateFlow<AppResult<Boolean>?>` permite consultar la inicialización:
+null mientras carga, `Success(true)` al insertar, `Success(false)` si ya existía o `Failure`.
+Los fallos se registran sin datos del paciente y no provocan una excepción sin manejar al arrancar.
+
+El seeder consulta y escribe `demo-v1` en la misma transacción Room que los fixtures.
+Llamadas repetidas o concurrentes no duplican filas ni sobrescriben ediciones posteriores.
+Un conflicto con datos existentes revierte toda la transacción y permite reintentar.
+No se vuelve a sembrar cada día ni cada vez que se observa un Flow.
+
+Escenario canónico: reloj de prueba **2026-11-13 11:30 America/Lima**.
+Juan tiene cinco dosis (08:00, 10:00, 11:00, 12:00, 20:00), las primeras tres tomadas;
+la próxima es 12:00. Dispositivo conectado con batería 85%, y alertas de stock bajo y
+omisión histórica ficticia. Los textos y el medicamento son datos de demostración, sin pauta clínica.
+
+Con reloj real se usa el día local actual si ya son las 11:00; antes de esa hora se usa
+el día anterior, para evitar tomas registradas en el futuro. Pasadas las 12:00, la siguiente
+pendiente futura será 20:00; pasadas las 20:00 no habrá próxima dosis futura en estos fixtures.
+Al reabrir otro día se conserva el día original. La dosis pendiente vencida sigue en historial
+y no se presenta como futura. Cambiar el reloj para una demostración se hace reemplazando el
+binding de `Clock` de Hilt; el binding de producción siempre usa la hora real.
