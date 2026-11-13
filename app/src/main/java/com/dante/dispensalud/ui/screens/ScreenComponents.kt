@@ -1,0 +1,95 @@
+package com.dante.dispensalud.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.dante.dispensalud.domain.model.*
+import com.dante.dispensalud.ui.components.*
+import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.util.Formats
+import com.dante.dispensalud.viewmodel.UiState
+import java.time.Instant
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun ScreenHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        Text(subtitle, color = DispensaludColors.TextSecondary)
+    }
+}
+
+@Composable
+internal fun PatientSelector(patients: List<Patient>, selectedId: String?, onSelect: (String?) -> Unit, allLabel: String = "Todos los pacientes") {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(patients.find { it.id == selectedId }?.nombre ?: allLabel, modifier = Modifier.weight(1f))
+            Icon(Icons.Outlined.ExpandMore, null)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(allLabel) }, onClick = { onSelect(null); expanded = false })
+            patients.forEach { patient ->
+                DropdownMenuItem(text = { Text(patient.nombre) }, onClick = { onSelect(patient.id); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PatientDirectory(state: UiState<List<Patient>>, onRetry: () -> Unit, content: @Composable (List<Patient>) -> Unit) {
+    when (state) {
+        UiState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        is UiState.Error -> ErrorState(state.error, onRetry)
+        UiState.Empty -> Text("Aún no hay pacientes registrados.", color = DispensaludColors.TextSecondary)
+        is UiState.Success -> content(state.data)
+    }
+}
+
+@Composable
+internal fun rememberNow(): Instant {
+    val now by produceState(Instant.now()) {
+        while (true) { value = Instant.now(); delay(30_000) }
+    }
+    return now
+}
+
+@Composable
+internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: String? = null) {
+    val visual = dose.visual(rememberNow())
+    DsCard {
+        Text(treatment?.medicamento ?: "Tratamiento registrado", style = MaterialTheme.typography.titleMedium)
+        if (patientName != null) Text(patientName, color = DispensaludColors.TextSecondary)
+        treatment?.let { Text(it.dosis, color = DispensaludColors.TextSecondary) }
+        Spacer(Modifier.height(8.dp))
+        Text(Formats.dateTime(dose.fechaHoraProgramada), style = MaterialTheme.typography.titleSmall)
+        dose.fechaHoraReal?.let { Text("Toma registrada: ${Formats.dateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(8.dp))
+        StatusBadge(stringResource(visual.label), visual.color, visual.icon)
+    }
+}
+
+@Composable
+internal fun AlertCard(alert: AppAlert, patientName: String? = null, onRead: (() -> Unit)? = null, busy: Boolean = false) {
+    val visual = alert.tipo.visual()
+    DsCard(borderColor = if (alert.leida) DispensaludColors.Border else visual.color.copy(alpha = 0.5f)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlowIcon(visual.icon, tint = visual.color)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(visual.title), style = MaterialTheme.typography.titleMedium)
+                patientName?.let { Text(it, color = DispensaludColors.TextSecondary) }
+                Text(alert.mensaje)
+                Text(Formats.dateTime(alert.fecha), style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (alert.leida) StatusBadge("Leída", DispensaludColors.TextSecondary)
+        else if (onRead != null) SecondaryButton("Marcar como leída", onRead, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        else StatusBadge("Sin leer", visual.color)
+    }
+}

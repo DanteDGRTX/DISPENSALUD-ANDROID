@@ -1,0 +1,100 @@
+package com.dante.dispensalud.ui.screens
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dante.dispensalud.domain.model.DoseStatus
+import com.dante.dispensalud.ui.components.*
+import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.util.parseFormDate
+import com.dante.dispensalud.viewmodel.*
+import java.util.Locale
+
+@Composable
+fun HistoryScreen(vm: HistoryViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val patients by patientsVM.uiState.collectAsStateWithLifecycle()
+    val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
+    var patientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var status by rememberSaveable { mutableStateOf<String?>(null) }
+    var from by rememberSaveable { mutableStateOf("") }
+    var until by rememberSaveable { mutableStateOf("") }
+    var appliedPatient by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedFrom by rememberSaveable { mutableStateOf("") }
+    var appliedUntil by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val patientMap = (patients as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+    val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+    LaunchedEffect(appliedPatient, appliedStatus, appliedFrom, appliedUntil) {
+        vm.setFilters(appliedPatient, appliedFrom.takeIf { it.isNotBlank() }?.let { parseFormDate(it, "Desde") },
+            appliedUntil.takeIf { it.isNotBlank() }?.let { parseFormDate(it, "Hasta") }, appliedStatus?.let(DoseStatus::valueOf))
+    }
+    LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { ScreenHeading("Historial", "Eventos registrados · horario de Lima") }
+        item {
+            DsCard {
+                SectionTitle("Filtros", trailing = { TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ocultar" else "Mostrar") } })
+                Text(if (appliedPatient == null && appliedStatus == null && appliedFrom.isBlank() && appliedUntil.isBlank()) "Todos los eventos" else "Filtros aplicados", color = DispensaludColors.TextSecondary)
+                if (expanded) {
+                    PatientDirectory(patients, patientsVM::retry) { PatientSelector(it, patientId, { id -> patientId = id }) }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(status == null, { status = null }, label = { Text("Todos") })
+                        DoseStatus.entries.forEach { value ->
+                            FilterChip(status == value.name, { status = value.name }, label = { Text(if (value == DoseStatus.PENDING) "Pendientes" else stringResource(value.filterVisual().label)) })
+                        }
+                    }
+                    OutlinedTextField(from, { from = it; error = null }, label = { Text("Desde (AAAA-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(until, { until = it; error = null }, label = { Text("Hasta (AAAA-MM-DD)") }, supportingText = { Text("Fechas inclusivas. Vacío: sin límite.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (error != null) Text(error.orEmpty(), color = DispensaludColors.Error)
+                    PrimaryButton("Aplicar filtros", {
+                        try {
+                            val first = from.takeIf { it.isNotBlank() }?.let { parseFormDate(it, "Desde") }
+                            val last = until.takeIf { it.isNotBlank() }?.let { parseFormDate(it, "Hasta") }
+                            require(first == null || last == null || !last.isBefore(first)) { "La fecha final debe ser igual o posterior a la inicial" }
+                            appliedPatient = patientId; appliedStatus = status; appliedFrom = from; appliedUntil = until
+                            error = null; expanded = false
+                        } catch (invalid: IllegalArgumentException) { error = invalid.message }
+                    }, Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = {
+                    patientId = null; status = null; from = ""; until = ""
+                    appliedPatient = null; appliedStatus = null; appliedFrom = ""; appliedUntil = ""
+                    error = null; expanded = false; vm.clearFilters()
+                }) { Text("Limpiar filtros") }
+            }
+        }
+        when (val current = state) {
+            UiState.Loading -> item { LoadingState() }
+            UiState.Empty -> item { EmptyState("Sin eventos para mostrar", "No hay dosis registradas que coincidan con estos filtros. Los tratamientos nuevos aún no generan eventos automáticamente.") }
+            is UiState.Error -> item { ErrorState(current.error, vm::retry) }
+            is UiState.Success -> {
+                item {
+                    DsCard {
+                        Text("Adherencia registrada", style = MaterialTheme.typography.titleMedium)
+                        val adherence = current.data.adherencia
+                        Text(adherence.porcentaje?.let { String.format(Locale.forLanguageTag("es-PE"), "%.0f%%", it) } ?: "Sin oportunidades vencidas", style = MaterialTheme.typography.headlineLarge, color = DispensaludColors.Primary)
+                        Text("${adherence.dosisTomadas} tomadas de ${adherence.dosisVencidas} dosis cuyo horario ya llegó.")
+                        Text("${adherence.omitidas} omitidas · ${adherence.pendientesVencidas} pendientes vencidas")
+                        Text("Calculada por paciente y fechas; incluye tomas tardías. El filtro de estado solo cambia la lista. No es una evaluación clínica.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+                    }
+                }
+                if (treatments is UiState.Error) item { ErrorState((treatments as UiState.Error).error, treatmentsVM::retry) }
+                items(current.data.dosis, key = { it.id }) { DoseCard(it, treatmentMap[it.treatmentId], patientMap[it.patientId]?.nombre) }
+            }
+        }
+    }
+}

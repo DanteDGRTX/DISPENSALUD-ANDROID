@@ -1,0 +1,104 @@
+package com.dante.dispensalud.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dante.dispensalud.ui.components.*
+import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.util.Formats
+import com.dante.dispensalud.viewmodel.*
+
+@Composable
+fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel,
+    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val operation by vm.operationState.collectAsStateWithLifecycle()
+    val patients by patientsVM.uiState.collectAsStateWithLifecycle()
+    val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(selected) { vm.selectPatient(selected) }
+    val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { ScreenHeading("Tu panel de cuidado", Formats.dayHeader(Formats.today())) }
+        item {
+            PatientDirectory(patients, patientsVM::retry) {
+                PatientSelector(it, selected, { id -> selected = id }, "Primer paciente disponible")
+            }
+        }
+        item {
+            InfoBanner("Datos locales de ejemplo · dispositivo de demostración", Icons.Outlined.Science)
+        }
+        when (val current = state) {
+            UiState.Loading -> item { LoadingState() }
+            UiState.Empty -> item { EmptyState("Empieza por un paciente", "Registra un paciente para ver su panel.", actionLabel = "Ir a Pacientes", onAction = onPatients) }
+            is UiState.Error -> item { ErrorState(current.error, vm::retry) }
+            is UiState.Success -> {
+                val data = current.data
+                item {
+                    DsCard(onClick = { onTreatments(data.patient.id) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            PatientAvatar(data.patient.nombre, data.patient.foto)
+                            Column(Modifier.weight(1f)) {
+                                Text(data.patient.nombre, style = MaterialTheme.typography.titleLarge)
+                                Text("${data.patient.edad} años · Ver tratamientos", color = DispensaludColors.TextSecondary)
+                            }
+                            Icon(Icons.Outlined.ChevronRight, null, tint = DispensaludColors.Primary)
+                        }
+                    }
+                }
+                item {
+                    SectionTitle("Próxima dosis")
+                    val next = data.proximaDosis
+                    if (next == null) DsCard { Text("No hay dosis futuras registradas."); Text("Los tratamientos nuevos aún no generan eventos de dosis.", color = DispensaludColors.TextSecondary) }
+                    else DoseCard(next, treatmentMap[next.treatmentId])
+                }
+                item {
+                    SectionTitle("Dispensador de demostración")
+                    DsCard(glow = true) {
+                        val device = data.dispositivo
+                        if (device == null) Text("Sin dispositivo asociado a este paciente.")
+                        else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                GlowIcon(Icons.Outlined.Medication, size = 60.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text("PillBox Pro · Demo", style = MaterialTheme.typography.titleMedium)
+                                    Text("Batería registrada: ${device.bateria}%")
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            StatusBadge(if (device.conectado) "Conectado (demo)" else "Desconectado (demo)",
+                                if (device.conectado) DispensaludColors.Success else DispensaludColors.Warning)
+                            Spacer(Modifier.height(10.dp))
+                            Text("Última sincronización: ${Formats.dateTime(device.ultimaSincronizacion)}", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+                            Text("Stock registrado por compartimento", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                            if (device.pastillasRestantes.isEmpty()) Text("Stock desconocido")
+                            device.pastillasRestantes.toSortedMap().forEach { (slot, count) -> Text("Compartimento $slot: $count pastillas") }
+                            Text("Los demás compartimentos no tienen stock informado.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+                            Spacer(Modifier.height(12.dp))
+                            SecondaryButton("Sincronizar demostración", vm::syncDevice, Modifier.fillMaxWidth(), Icons.Outlined.Sync, enabled = !operation.isRunning)
+                            Text("Actualiza la fecha local; no consulta hardware real.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+                        }
+                    }
+                }
+                if (operation is UiState.Loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (operation is UiState.Error) item { OperationErrorText((operation as UiState.Error).error) }
+                if (operation is UiState.Success) item { Text("Sincronización de demostración guardada.", color = DispensaludColors.Success) }
+                item { SectionTitle("Dosis de hoy") }
+                if (data.dosisDelDia.isEmpty()) item { DsCard { Text("No hay eventos registrados para hoy.") } }
+                items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId]) }
+                item { SectionTitle("Alertas recientes", trailing = { TextButton(onClick = onAlerts) { Text("Ver todas") } }) }
+                if (data.alertasRecientes.isEmpty()) item { DsCard { Text("Sin alertas registradas.") } }
+                items(data.alertasRecientes, key = { "alert-${it.id}" }) { AlertCard(it) }
+            }
+        }
+    }
+}

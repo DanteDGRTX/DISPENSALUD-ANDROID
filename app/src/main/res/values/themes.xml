@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Dispensalud" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Fondo oscuro desde el primer cuadro para evitar destellos blancos al abrir la app. -->
+    <style name="Theme.Dispensalud" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dispensalud_background</item>
+        <item name="android:colorBackground">@color/dispensalud_background</item>
+        <item name="android:colorAccent">@color/dispensalud_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 
 @HiltAndroidApp
 class DispensaludApplication : Application() {
@@ -20,10 +21,17 @@ class DispensaludApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _demoInitialization = MutableStateFlow<AppResult<Boolean>?>(null)
     val demoInitialization: StateFlow<AppResult<Boolean>?> = _demoInitialization.asStateFlow()
+    private var initializationJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
-        applicationScope.launch {
+        retryDemoInitialization()
+    }
+
+    fun retryDemoInitialization() {
+        if (initializationJob?.isActive == true) return
+        _demoInitialization.value = null
+        initializationJob = applicationScope.launch {
             val result = demoDataSeeder.seed()
             _demoInitialization.value = result
             if (result is AppResult.Failure) {

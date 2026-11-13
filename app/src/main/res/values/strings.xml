@@ -1,3 +1,28 @@
 <resources>
     <string name="app_name">Dispensalud</string>
+    <string name="state_loading">Cargando datos</string>
+    <string name="state_error_title">No pudimos cargar los datos</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="error_validation">Revisa los datos ingresados.</string>
+    <string name="error_not_found">El registro ya no está disponible.</string>
+    <string name="error_conflict">El registro entra en conflicto con datos existentes.</string>
+    <string name="error_storage">No se pudo acceder a los datos locales. Inténtalo de nuevo.</string>
+    <string name="error_remote">No se pudo sincronizar el dispositivo de demostración.</string>
+    <string name="error_unknown">No se pudo completar la operación.</string>
+    <string name="dose_taken">Tomada</string>
+    <string name="dose_late">Tarde</string>
+    <string name="dose_missed">Omitida</string>
+    <string name="dose_scheduled">Programada</string>
+    <string name="dose_pending_overdue">Sin registro de toma</string>
+    <string name="alert_type_missed">Dosis omitida</string>
+    <string name="alert_type_stock">Stock bajo</string>
+    <string name="alert_type_battery">Batería baja</string>
+    <string name="alert_type_disconnected">Dispositivo desconectado</string>
+    <string name="alert_severity_critical">Atención</string>
+    <string name="alert_severity_warning">Advertencia</string>
+    <string name="alert_severity_device">Dispositivo</string>
+    <string name="alert_filter_missed">Dosis</string>
+    <string name="alert_filter_stock">Stock</string>
+    <string name="alert_filter_battery">Batería</string>
+    <string name="alert_filter_disconnected">Conexión</string>
 </resources>
