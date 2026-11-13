@@ -26,3 +26,13 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 .\gradlew.bat testDebugUnitTest
 .\gradlew.bat assembleDebug
 ```
+
+## Persistencia y conservación
+
+Room v1 exporta su esquema en `app/schemas`. Cada actualización del esquema debe aumentar
+la versión y añadir una migración explícita y probada. No se habilitan migraciones destructivas,
+`REPLACE` ni borrado en cascada. Los insert fallan ante duplicados; los update no crean filas.
+Las claves foráneas restringen el borrado de padres; la clave compuesta de una dosis impide
+asignarla al paciente de otro tratamiento. Una dosis por tratamiento e instante programado;
+un dispositivo por paciente. Las relaciones con listas se consultan mediante `@Transaction`.
+Los valores persistidos desconocidos o malformados producen error, nunca valores por defecto.
