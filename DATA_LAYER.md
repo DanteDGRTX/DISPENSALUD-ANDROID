@@ -36,3 +36,23 @@ Las claves foráneas restringen el borrado de padres; la clave compuesta de una 
 asignarla al paciente de otro tratamiento. Una dosis por tratamiento e instante programado;
 un dispositivo por paciente. Las relaciones con listas se consultan mediante `@Transaction`.
 Los valores persistidos desconocidos o malformados producen error, nunca valores por defecto.
+
+## Convenciones de dominio
+
+- Identificadores: cadenas de 1 a 128 caracteres ASCII alfanuméricos, guion o guion bajo,
+  empezando con alfanumérico. Los nuevos registros usan UUID; `demo-*` se reserva para fixtures.
+- Instantes: `Instant` UTC, persistidos como epoch **milisegundos**; se rechaza precisión mayor.
+  Fechas de tratamiento: `LocalDate` persistida como epoch-day. Fin inclusivo.
+- Zona de negocio inyectada: `America/Lima`, independiente de la zona del teléfono.
+  Horarios: `List<LocalTime>` sin segundos, sin duplicados; almacenamiento ISO separado por comas.
+  Rangos del historial: días locales inclusivos, convertidos a `[inicio, día posterior al fin)`.
+- Rotor: 28 compartimentos, numerados **1..28**, sin índices de base cero. Stock entero no negativo;
+  ausencia de una clave significa stock desconocido, no cero. Batería: entero 0..100.
+- Modelos validan sus invariantes al construir/copiar: edad 0..130, textos requeridos,
+  rangos temporales, stock y coherencia entre estado de dosis y hora real.
+  `TAKEN`/`LATE` requieren hora real; `PENDING`/`MISSED` no la tienen. `LATE` es posterior al horario.
+  Estos estados se registran explícitamente; no se infiere una toma ni una omisión por el reloj.
+- Mappers realizan copia defensiva de listas/mapas al cruzar dominio y persistencia.
+  Las colecciones recibidas por los modelos se deben tratar como inmutables.
+- `AppResult.Success` y `AppResult.Failure(AppError)` transportan resultados tipados.
+  La cancelación de coroutines se propaga siempre.
