@@ -103,3 +103,83 @@ pendiente futura será 20:00; pasadas las 20:00 no habrá próxima dosis futura 
 Al reabrir otro día se conserva el día original. La dosis pendiente vencida sigue en historial
 y no se presenta como futura. Cambiar el reloj para una demostración se hace reemplazando el
 binding de `Clock` de Hilt; el binding de producción siempre usa la hora real.
+
+## Contrato público de ViewModel
+
+Todos usan `UiState<T>` sellado: `Loading`, `Success(data: T)`, `Empty`, `Error(error: AppError)`.
+Todos exponen `uiState: StateFlow<UiState<T>>` y `retry(): Unit`.
+Dashboard, Patients, Treatment y Alerts también exponen
+`operationState: StateFlow<UiState<Unit>>` para escrituras/sincronización, inicialmente `Empty`.
+Durante una escritura, las nuevas solicitudes de escritura se ignoran hasta terminar;
+la UI debe deshabilitar el botón cuando `operationState` sea `Loading`.
+Los errores de escritura no reemplazan la lista que ya estaba visible.
+
+| ViewModel | T de uiState | Funciones específicas |
+|---|---|---|
+| DashboardViewModel | DashboardData | `selectPatient(patientId: String?)`, `syncDevice()` |
+| PatientsViewModel | List<Patient> | `addPatient(nombre: String, edad: Int, contactoEmergencia: String, foto: String? = null, notas: String = "")` |
+| TreatmentViewModel | List<Treatment> | `selectPatient(patientId: String?)`, `createTreatment(patientId: String, medicamento: String, dosis: String, horarios: List<LocalTime>, compartimento: Int, fechaInicio: LocalDate, fechaFin: LocalDate? = null, activo: Boolean = true)`, `updateTreatment(treatment: Treatment)` |
+| HistoryViewModel | HistoryData | `setFilters(patientId: String? = null, desde: LocalDate? = null, hasta: LocalDate? = null, estado: DoseStatus? = null)`, `clearFilters()` |
+| AlertsViewModel | List<AppAlert> | `selectPatient(patientId: String?)`, `markRead(alertId: String)` |
+
+Todas las funciones anteriores devuelven `Unit`; resultados asíncronos se observan en sus StateFlow.
+Las validaciones realizadas desde funciones de la UI se convierten en `Error`.
+Al construir un `Treatment` para editar, el formulario debe validar/capturar los errores del modelo.
+Las listas usan `Empty` cuando no tienen filas; Dashboard usa `Empty` cuando no hay pacientes.
+Si hay paciente pero faltan datos asociados, devuelve `Success` con listas vacías y dispositivo/próxima dosis null.
+Dashboard selecciona el primer paciente del orden del repository si `patientId == null`.
+Un identificador seleccionado inexistente produce `NOT_FOUND`.
+
+`DashboardData` contiene paciente, próxima dosis pendiente futura de tratamiento activo,
+dosis del día local, dispositivo y las cinco alertas más recientes.
+La selección de próxima dosis usa `fechaHoraProgramada >= reloj`, con desempate por id,
+e incluye días futuros, sin convertir dosis vencidas en futuras ni generar dosis nuevas.
+
+`HistoryData` contiene dosis ordenadas de más reciente a más antigua y `Adherence`.
+Los filtros de paciente y fechas delimitan el conjunto para adherencia. El filtro por estado
+solo afecta la lista visible. Se cuentan como tomadas `TAKEN` y `LATE`; el denominador
+son los eventos del conjunto cuyo horario ya llegó (`<= reloj`), incluidas pendientes vencidas.
+Con denominador cero, `porcentaje` es null. No se presenta 0% si aún no hay oportunidades.
+No equivale a una evaluación clínica; depende de los eventos registrados en el prototipo.
+
+Las consultas usan `flatMapLatest` para cancelar filtros anteriores y `stateIn` con
+`WhileSubscribed(5000)` para compartir una única colección entre consumidores.
+Dashboard e History actualizan cálculos temporales cada 30 segundos mientras están suscritos,
+incluido el cambio de día local. `retry()` reinicia el origen y actualiza el reloj inmediatamente.
+Un cambio en filtros no crea colectores permanentes adicionales.
+
+## Integración pendiente con la interfaz de Antigravity
+
+No se ha modificado `MainActivity.kt`, `ui/`, `theme/` ni navegación. No se ha hecho merge.
+
+1. Anotar la Activity con `@AndroidEntryPoint` e importar `dagger.hilt.android.AndroidEntryPoint`.
+2. Obtener cada ViewModel mediante el owner de Activity o de pantalla que corresponda;
+   por ejemplo `by viewModels<DashboardViewModel>()` en una Activity con Hilt, y pasarlo a Compose.
+   Si se prefiere `hiltViewModel()` por destino de navegación, añadir primero su dependencia
+   compatible en el version catalog; no instanciar los ViewModel manualmente en un Composable.
+3. Añadir `androidx.lifecycle:lifecycle-runtime-compose` usando la misma versión de lifecycle
+   para recoger `uiState` y `operationState` mediante `collectAsStateWithLifecycle()`.
+   Renderizar las cuatro variantes y conectar `retry()` al botón de reintento.
+4. Elegir el paciente con `selectPatient` o `HistoryViewModel.setFilters`, conectar formularios
+   y mostrar validaciones de `operationState`. No llamar a crear/sincronizar desde recomposición.
+5. Mostrar explícitamente que los datos/dispositivo son de demostración. Consultar
+   `DispensaludApplication.demoInitialization` si se desea indicar carga/fallo inicial del seeder.
+   Un fallo se puede reintentar llamando al seeder inyectado desde una coroutine controlada.
+6. Conectar solo los eventos existentes; una futura generación periódica de dosis y la integración
+   con hardware requieren un diseño separado y no están implementadas aquí.
+
+Archivos compartidos modificados que deben revisarse al integrar:
+`gradle/libs.versions.toml`, `build.gradle.kts`, `app/build.gradle.kts`,
+`app/src/main/AndroidManifest.xml`. Conservar los plugins KSP/Hilt y el nombre de Application
+al resolver conflictos. Los paquetes `data/`, `domain/`, `viewmodel/`, `di/`, la Application,
+`app/schemas/`, pruebas y este documento son nuevos en esta rama.
+
+## Claves futuras
+
+Esta etapa no necesita claves ni activa BuildConfig. Si una integración posterior necesita una
+clave de cliente, definirla solo en `local.properties` (excluido de Git), leer el archivo desde
+Gradle con `java.util.Properties` y `rootProject.file("local.properties").inputStream().use { load(it) }`,
+habilitar `android.buildFeatures.buildConfig = true` y declarar un `buildConfigField("String", ... )`
+con el valor escapado como literal Java (barras y comillas). Consumirlo desde `BuildConfig` y
+fallar de forma controlada si falta, sin imprimir su contenido. No versionar el archivo ni claves.
+Una clave embebida en un APK es recuperable: los secretos de servidor deben quedarse en backend.
