@@ -72,3 +72,10 @@ no comprueba conectividad, stock ni batería reales. Se usa exclusivamente como 
 una falla remota no borra el último estado local. Los demás registros son locales en esta etapa.
 No se implementa despacho de pastillas, notificaciones, planificación automática ni llamadas de IA.
 Editar un tratamiento conserva sus dosis históricas; no genera ni borra eventos automáticamente.
+
+## Inyección
+
+`DispensaludApplication` está registrada con `@HiltAndroidApp` en el manifest.
+`DataModule` proporciona database, seis DAOs, reloj UTC y zona de negocio.
+`RepositoryModule` enlaza las cinco interfaces y la fuente remota de demostración.
+La database no permite consultas bloqueantes en el hilo principal.
