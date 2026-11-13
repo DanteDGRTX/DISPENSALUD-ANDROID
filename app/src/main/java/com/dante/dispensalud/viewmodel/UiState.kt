@@ -25,11 +25,13 @@ internal fun <T> Flow<AppResult<T>>.uiStates(isEmpty: (T) -> Boolean): Flow<UiSt
             is AppResult.Success -> if (isEmpty(result.data)) UiState.Empty else UiState.Success(result.data)
             is AppResult.Failure -> UiState.Error(result.error)
         }
-    }.onStart { emit(UiState.Loading) }.catch { error ->
+    }.onStart { emit(UiState.Loading) }.handleUiErrors()
+
+internal fun <T> Flow<UiState<T>>.handleUiErrors(): Flow<UiState<T>> = catch { error ->
         if (error is CancellationException) throw error
         if (error !is Exception) throw error
         emit(UiState.Error(error.uiError()))
-    }
+}
 
 private fun Exception.uiError() = if (this is IllegalArgumentException) {
     AppError(ErrorCode.VALIDATION, message ?: "Datos inválidos")

@@ -43,6 +43,7 @@ Los valores persistidos desconocidos o malformados producen error, nunca valores
   empezando con alfanumérico. Los nuevos registros usan UUID; `demo-*` se reserva para fixtures.
 - Instantes: `Instant` UTC, persistidos como epoch **milisegundos**; se rechaza precisión mayor.
   Fechas de tratamiento: `LocalDate` persistida como epoch-day. Fin inclusivo.
+  Fechas e instantes se limitan a años 1..9999 para evitar desbordamientos al consultar/persistir.
 - Zona de negocio inyectada: `America/Lima`, independiente de la zona del teléfono.
   Horarios: `List<LocalTime>` sin segundos, sin duplicados; almacenamiento ISO separado por comas.
   Rangos del historial: días locales inclusivos, convertidos a `[inicio, día posterior al fin)`.
@@ -134,6 +135,8 @@ Un identificador seleccionado inexistente produce `NOT_FOUND`.
 dosis del día local, dispositivo y las cinco alertas más recientes.
 La selección de próxima dosis usa `fechaHoraProgramada >= reloj`, con desempate por id,
 e incluye días futuros, sin convertir dosis vencidas en futuras ni generar dosis nuevas.
+Requiere un horario vigente en el tratamiento: retirar un horario conserva sus eventos históricos
+pero ya no los propone como próxima dosis.
 
 `HistoryData` contiene dosis ordenadas de más reciente a más antigua y `Adherence`.
 Los filtros de paciente y fechas delimitan el conjunto para adherencia. El filtro por estado
@@ -183,3 +186,77 @@ habilitar `android.buildFeatures.buildConfig = true` y declarar un `buildConfigF
 con el valor escapado como literal Java (barras y comillas). Consumirlo desde `BuildConfig` y
 fallar de forma controlada si falta, sin imprimir su contenido. No versionar el archivo ni claves.
 Una clave embebida en un APK es recuperable: los secretos de servidor deben quedarse en backend.
+
+## Inventario de archivos
+
+Modificados: `gradle/libs.versions.toml`, `build.gradle.kts`, `app/build.gradle.kts`,
+`app/src/main/AndroidManifest.xml`. `local.properties` solo existe localmente, sin versionar.
+
+Nuevos bajo `app/src/main/java/com/dante/dispensalud/`:
+
+```text
+DispensaludApplication.kt
+data/demo/DemoDataSeeder.kt
+data/local/AppDatabase.kt
+data/local/Daos.kt
+data/local/DatabaseConverters.kt
+data/local/Entities.kt
+data/local/Relations.kt
+data/mapper/Mappers.kt
+data/remote/RemoteDataSource.kt
+data/repository/RepositoryResults.kt
+data/repository/RoomRepositories.kt
+di/DataModule.kt
+di/RepositoryModule.kt
+domain/AppResult.kt
+domain/model/HistoryFilter.kt
+domain/model/Models.kt
+domain/model/ScreenData.kt
+domain/repository/Repositories.kt
+viewmodel/AlertsViewModel.kt
+viewmodel/DashboardViewModel.kt
+viewmodel/HistoryViewModel.kt
+viewmodel/PatientsViewModel.kt
+viewmodel/TreatmentViewModel.kt
+viewmodel/UiState.kt
+```
+
+Además: este documento, `app/schemas/com.dante.dispensalud.data.local.AppDatabase/1.json`
+y seis archivos de pruebas bajo `app/src/test/java/com/dante/dispensalud/`:
+`data/ApplicationStartupTest.kt`, `data/DomainValidationTest.kt`, `data/RoomDataTest.kt`,
+`viewmodel/DashboardViewModelTest.kt`, `viewmodel/HistoryViewModelTest.kt`, `viewmodel/TestSupport.kt`.
+
+## Validación realizada el 13 de noviembre de 2026
+
+En Windows, con el JDK de Android Studio y el SDK local:
+
+| Comprobación | Resultado real |
+|---|---|
+| `.\gradlew.bat testDebugUnitTest` | BUILD SUCCESSFUL; 41 pruebas, 0 fallos, 0 errores, 0 omitidas |
+| `.\gradlew.bat assembleDebug` | BUILD SUCCESSFUL; APK generado |
+| Instalación `adb install -r` | Success en Small_Phone, Android API 37 |
+| Inicio `am start -W` | Status: ok; arranque en frío y reapertura correctos |
+| Logcat de crash y etiquetas Dispensalud/AndroidRuntime | Sin errores observados durante la prueba |
+
+Distribución: Dashboard 12, History 10, Room/seeder/repositories 11, validación y mappers 6,
+arranque con Application/Hilt reales bajo Robolectric 1, prueba base existente 1.
+Las pruebas con Room usan Robolectric API 35; el arranque con APK se verificó en emulador API 37.
+
+Se verificó también una copia temporal de la base real del emulador tras reinstalar y arrancar:
+1 paciente, 1 tratamiento, 5 dosis (3 TAKEN, 2 PENDING), 1 dispositivo con batería 85 y conectado,
+2 alertas y 1 marca de inicialización. Se volvió a abrir la Activity correctamente, sin borrar datos.
+La copia temporal se eliminó automáticamente; no se versionaron bases ni salidas de build.
+
+El APK queda en `app/build/outputs/apk/debug/app-debug.apk`; el informe local de pruebas en
+`app/build/reports/tests/testDebugUnitTest/index.html`. No se verificó hardware dispensador real.
+
+## Secuencia de commits
+
+1. `1a38ed0` Configura Room, Hilt, Retrofit y coroutines con KSP.
+2. `5850841` Crea esquema Room con relaciones, índices y DAOs seguros.
+3. `2640a51` Define modelos de dominio validados y mappers de persistencia.
+4. `798bc12` Implementa repositorios Room y fuente remota de demostración.
+5. `00096a0` Conecta Hilt con Application, base de datos y repositorios.
+6. `20367a3` Añade demostración transaccional e idempotente con reloj inyectable.
+7. `c7d3e16` Implementa ViewModels reactivos con filtros, validación y adherencia.
+8. Verifica ViewModels, integridad Room y arranque del prototipo (este documento se entrega en ese commit).

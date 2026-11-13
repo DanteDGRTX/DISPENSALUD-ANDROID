@@ -41,10 +41,7 @@ class DashboardViewModel @Inject constructor(
                         }
                     }
                 }
-            }.onStart { emit(UiState.Loading) }.catch { error ->
-                // Se reutiliza el tratamiento de errores sin convertir la cancelación.
-                emitAll(flow<AppResult<DashboardData>> { throw error }.uiStates { false })
-            }
+            }.onStart { emit(UiState.Loading) }.handleUiErrors()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
     private fun observeDashboard(patient: Patient): Flow<AppResult<DashboardData>> = combine(
@@ -62,7 +59,8 @@ class DashboardViewModel @Inject constructor(
             val treatment = active[dose.treatmentId]
             val day = dose.fechaHoraProgramada.atZone(zone).toLocalDate()
             dose.estado == DoseStatus.PENDING && !dose.fechaHoraProgramada.isBefore(now) &&
-                treatment != null && !day.isBefore(treatment.fechaInicio) &&
+                treatment != null && dose.fechaHoraProgramada.atZone(zone).toLocalTime() in treatment.horarios &&
+                !day.isBefore(treatment.fechaInicio) &&
                 (treatment.fechaFin == null || !day.isAfter(treatment.fechaFin))
         }.minWithOrNull(compareBy<DoseEvent> { it.fechaHoraProgramada }.thenBy { it.id })
         AppResult.Success(DashboardData(

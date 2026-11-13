@@ -10,7 +10,8 @@ data class HistoryFilter(
 ) {
     init {
         patientId?.let(DataConventions::validateId)
+        desde?.let(DataConventions::validateDate)
+        hasta?.let(DataConventions::validateDate)
         require(desde == null || hasta == null || !hasta.isBefore(desde)) { "Rango de fechas inválido" }
-        require(hasta != LocalDate.MAX) { "Fecha final fuera de rango" }
     }
 }

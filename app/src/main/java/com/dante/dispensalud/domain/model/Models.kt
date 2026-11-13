@@ -14,8 +14,13 @@ object DataConventions {
         require(id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { "Identificador inválido" }
     }
     fun validateInstant(value: Instant) {
+        require(value >= Instant.parse("0001-01-01T00:00:00Z") && value < Instant.parse("+10000-01-01T00:00:00Z")) {
+            "Instante fuera del rango de años 1..9999"
+        }
         require(value.nano % 1_000_000 == 0) { "La precisión máxima es de milisegundos" }
-        value.toEpochMilli()
+    }
+    fun validateDate(value: LocalDate) {
+        require(value.year in 1..9999) { "Fecha fuera del rango de años 1..9999" }
     }
 }
 
@@ -51,6 +56,8 @@ data class Treatment(
     init {
         DataConventions.validateId(id)
         DataConventions.validateId(patientId)
+        DataConventions.validateDate(fechaInicio)
+        fechaFin?.let(DataConventions::validateDate)
         require(medicamento.isNotBlank() && medicamento.length <= 200) { "Medicamento requerido" }
         require(dosis.isNotBlank() && dosis.length <= 200) { "Dosis requerida" }
         require(horarios.isNotEmpty() && horarios.size <= 24) { "Indique entre 1 y 24 horarios" }
