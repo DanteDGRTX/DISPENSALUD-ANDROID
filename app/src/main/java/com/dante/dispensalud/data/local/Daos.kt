@@ -57,6 +57,8 @@ interface DeviceDao {
     fun observe(patientId: String): Flow<DeviceStatusEntity?>
     @Query("SELECT * FROM device_status WHERE patientId = :patientId")
     suspend fun findForPatient(patientId: String): DeviceStatusEntity?
+    @Query("SELECT * FROM device_status WHERE id = :id")
+    suspend fun find(id: String): DeviceStatusEntity?
     @Upsert suspend fun save(device: DeviceStatusEntity)
 }
 

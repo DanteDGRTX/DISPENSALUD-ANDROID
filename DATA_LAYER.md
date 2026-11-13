@@ -56,3 +56,19 @@ Los valores persistidos desconocidos o malformados producen error, nunca valores
   Las colecciones recibidas por los modelos se deben tratar como inmutables.
 - `AppResult.Success` y `AppResult.Failure(AppError)` transportan resultados tipados.
   La cancelación de coroutines se propaga siempre.
+
+## Repositories y fuente remota
+
+Las cinco interfaces viven en `domain/repository`; las implementaciones `Room*Repository`
+usan Room como fuente observable de verdad. Cada escritura devuelve `AppResult<Unit>`.
+Las lecturas devuelven `Flow<AppResult<T>>`, incluyendo errores de persistencia/mapeo.
+Se distinguen validación, registro ausente, conflicto, almacenamiento y error remoto.
+No se captura `CancellationException` como fallo de negocio ni se capturan errores fatales de JVM.
+
+`RemoteDataSource` solo define la sincronización del dispositivo por ahora.
+`DemoRemoteDataSource` es un eco local del estado recibido con nueva fecha de sincronización;
+no comprueba conectividad, stock ni batería reales. Se usa exclusivamente como demostración.
+`DeviceRepository.refresh` valida identidad y antigüedad del resultado y lo guarda en Room;
+una falla remota no borra el último estado local. Los demás registros son locales en esta etapa.
+No se implementa despacho de pastillas, notificaciones, planificación automática ni llamadas de IA.
+Editar un tratamiento conserva sus dosis históricas; no genera ni borra eventos automáticamente.
