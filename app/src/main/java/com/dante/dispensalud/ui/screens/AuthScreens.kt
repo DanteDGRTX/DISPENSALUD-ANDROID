@@ -90,14 +90,14 @@ fun AuthScreen(
                     }
                     is AuthSession.Verified -> {
                         GlowIcon(Icons.Outlined.VerifiedUser, size = 72.dp)
-                        AuthHeading("Cuenta verificada; sincronización pendiente")
+                        AuthHeading("Tu cuenta")
                         DsCard {
                             if (session.user.name.isNotBlank()) Text(session.user.name, style = MaterialTheme.typography.titleLarge)
                             Text(session.user.email, color = DispensaludColors.TextSecondary)
                             Spacer(Modifier.height(16.dp))
-                            Text("Tu cuenta está lista. La sincronización de pacientes y el aislamiento por usuario se implementarán en una próxima etapa.")
+                            Text("Tus pacientes y tratamientos se guardan por separado en este teléfono. La sincronización con otros dispositivos está pendiente.")
                             Spacer(Modifier.height(12.dp))
-                            Text("Todavía no hay datos de pacientes asociados a esta cuenta.")
+                            Text("Los datos de demostración permanecen separados de tu cuenta.")
                         }
                         AuthFeedback(operation)
                         PrimaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), loading = operation.loading)

@@ -19,7 +19,7 @@ import com.dante.dispensalud.viewmodel.*
 
 @Composable
 fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel,
-    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit) {
+    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
@@ -35,7 +35,8 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
             }
         }
         item {
-            InfoBanner("Datos locales de ejemplo · dispositivo de demostración", Icons.Outlined.Science)
+            if (demoMode) InfoBanner("Datos locales de ejemplo · dispositivo de demostración", Icons.Outlined.Science)
+            else InfoBanner("Datos de tu cuenta guardados solo en este teléfono. Sincronización pendiente.", Icons.Outlined.PhoneAndroid)
         }
         when (val current = state) {
             UiState.Loading -> item { LoadingState() }
@@ -62,10 +63,11 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                     else DoseCard(next, treatmentMap[next.treatmentId])
                 }
                 item {
-                    SectionTitle("Dispensador de demostración")
+                    SectionTitle(if (demoMode) "Dispensador de demostración" else "Dispensador")
                     DsCard(glow = true) {
                         val device = data.dispositivo
-                        if (device == null) Text("Sin dispositivo asociado a este paciente.")
+                        if (!demoMode) Text("La conexión al dispensador se implementará en una próxima etapa.")
+                        else if (device == null) Text("Sin dispositivo asociado a este paciente.")
                         else {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 GlowIcon(Icons.Outlined.Medication, size = 60.dp)
@@ -91,7 +93,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 }
                 if (operation is UiState.Loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (operation is UiState.Error) item { OperationErrorText((operation as UiState.Error).error) }
-                if (operation is UiState.Success) item { Text("Sincronización de demostración guardada.", color = DispensaludColors.Success) }
+                if (demoMode && operation is UiState.Success) item { Text("Sincronización de demostración guardada.", color = DispensaludColors.Success) }
                 item { SectionTitle("Dosis de hoy") }
                 if (data.dosisDelDia.isEmpty()) item { DsCard { Text("No hay eventos registrados para hoy.") } }
                 items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId]) }

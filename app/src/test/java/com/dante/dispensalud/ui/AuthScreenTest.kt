@@ -83,10 +83,10 @@ class AuthScreenTest {
         assertEquals(1, signOutRequests)
     }
 
-    @Test fun `estado verificado muestra solo cuenta y sincronizacion pendiente`() {
+    @Test fun `perfil verificado muestra cuenta sin datos de demostracion`() {
         session.value = AuthSession.Verified(user.copy(emailVerified = true))
         ui.setContent(content())
-        ui.onNodeWithText("Cuenta verificada; sincronización pendiente").assertIsDisplayed()
+        ui.onNodeWithText("Tu cuenta").assertIsDisplayed()
         ui.onNodeWithText(user.email).assertIsDisplayed()
         ui.onNodeWithText("Pacientes").assertDoesNotExist()
         ui.onNodeWithText("Modo demostración").assertDoesNotExist()

@@ -16,6 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
@@ -23,6 +28,7 @@ import com.dante.dispensalud.DispensaludApplication
 import com.dante.dispensalud.domain.AppResult
 import com.dante.dispensalud.domain.auth.AuthSession
 import com.dante.dispensalud.viewmodel.AuthViewModel
+import com.dante.dispensalud.viewmodel.AccountWorkspaceViewModel
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.screens.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
@@ -31,21 +37,40 @@ import com.dante.dispensalud.ui.theme.DispensaludColors
 @Composable
 fun DispensaludApp(application: DispensaludApplication) {
     val auth: AuthViewModel = hiltViewModel()
+    val workspace: AccountWorkspaceViewModel = hiltViewModel()
     val session by auth.session.collectAsStateWithLifecycle()
     val operation by auth.operation.collectAsStateWithLifecycle()
     var demo by rememberSaveable { mutableStateOf(false) }
-    if (session == AuthSession.SignedOut && demo) {
-        DemoApp(application, onExit = { demo = false })
-    } else {
+    val authContent: @Composable () -> Unit = {
         AuthScreen(session, operation, auth::signIn, auth::register, auth::resetPassword,
             auth::resendVerification, auth::refreshSession, auth::signOut, auth::clearMessage,
             onDemo = { auth.clearMessage(); demo = true })
+    }
+    val current = session
+    when {
+        current is AuthSession.Verified -> {
+            val state by workspace.state.collectAsStateWithLifecycle()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { auth.refreshSession() }
+            AccountWorkspace(current.user, state, workspace::retry, operation.loading,
+                onSignOut = { workspace.revoke(); auth.signOut() }, accountContent = authContent)
+        }
+        current == AuthSession.SignedOut && demo -> PatientWorkspace(demoMode = true,
+            onExit = { demo = false }, welcome = { onEnter -> WelcomeScreen(application, { demo = false }, onEnter) })
+        else -> authContent()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DemoApp(application: DispensaludApplication, onExit: () -> Unit) {
+internal fun PatientWorkspace(
+    demoMode: Boolean,
+    onExit: () -> Unit,
+    factory: ViewModelProvider.Factory? = null,
+    exitEnabled: Boolean = true,
+    accountContent: @Composable () -> Unit = {},
+    welcome: @Composable (onEnter: () -> Unit) -> Unit = {},
+) {
+    require(demoMode || factory != null) { "La cuenta requiere repositorios propios" }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -57,7 +82,7 @@ private fun DemoApp(application: DispensaludApplication, onExit: () -> Unit) {
                 title = {
                     Column {
                         Text("Dispensalud", style = MaterialTheme.typography.titleLarge)
-                        Text("MODO DEMOSTRACIÓN", style = MaterialTheme.typography.labelSmall, color = DispensaludColors.Primary)
+                        Text(if (demoMode) "MODO DEMOSTRACIÓN" else "CUENTA · DATOS LOCALES", style = MaterialTheme.typography.labelSmall, color = DispensaludColors.Primary)
                     }
                 },
                 navigationIcon = {
@@ -66,7 +91,12 @@ private fun DemoApp(application: DispensaludApplication, onExit: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ExitToApp, "Salir de demostración") }
+                    if (!demoMode && route != "account") IconButton(onClick = { nav.navigate("account") { launchSingleTop = true } }) {
+                        Icon(Icons.Outlined.PersonOutline, "Mi cuenta")
+                    }
+                    IconButton(onClick = onExit, enabled = exitEnabled) {
+                        Icon(Icons.AutoMirrored.Outlined.ExitToApp, if (demoMode) "Salir de demostración" else "Cerrar sesión")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DispensaludColors.Background),
             )
@@ -75,44 +105,49 @@ private fun DemoApp(application: DispensaludApplication, onExit: () -> Unit) {
             if (main) DispensaludBottomBar(entry?.destination, onNavigate = nav::navigateToMainTab)
         },
     ) { padding ->
-        NavHost(nav, startDestination = "welcome", modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
-            composable("welcome") {
-                WelcomeScreen(application, onExit) {
+        NavHost(nav, startDestination = if (demoMode) "welcome" else "home", modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+            if (demoMode) composable("welcome") {
+                welcome {
                     nav.navigate("home") { popUpTo("welcome") { inclusive = true } }
                 }
             }
             composable("home") {
-                DashboardScreen(hiltViewModel(), hiltViewModel(), hiltViewModel(),
+                DashboardScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory),
                     onPatients = { nav.navigate("patients") },
                     onTreatments = { nav.navigate("patient/$it") },
-                    onAlerts = { nav.navigate("alerts") })
+                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode)
             }
             composable("patients") {
-                PatientsScreen(hiltViewModel(),
+                PatientsScreen(workspaceViewModel(factory),
                     onAdd = { nav.navigate("patient/new") },
                     onPatient = { nav.navigate("patient/$it") })
             }
             composable("patient/new") {
-                PatientFormScreen(hiltViewModel(), onSaved = { nav.popBackStack() })
+                PatientFormScreen(workspaceViewModel(factory), onSaved = { nav.popBackStack() })
             }
             composable("patient/{patientId}", arguments = listOf(navArgument("patientId") { type = NavType.StringType })) {
                 val patientId = requireNotNull(it.arguments?.getString("patientId"))
-                TreatmentsScreen(patientId, hiltViewModel(), hiltViewModel(),
+                TreatmentsScreen(patientId, workspaceViewModel(factory), workspaceViewModel(factory),
                     onAdd = { nav.navigate("patient/$patientId/treatment/new") },
                     onEdit = { id -> nav.navigate("patient/$patientId/treatment/$id/edit") })
             }
             composable("patient/{patientId}/treatment/new") {
-                TreatmentEditorScreen(requireNotNull(it.arguments?.getString("patientId")), null, hiltViewModel()) { nav.popBackStack() }
+                TreatmentEditorScreen(requireNotNull(it.arguments?.getString("patientId")), null, workspaceViewModel(factory)) { nav.popBackStack() }
             }
             composable("patient/{patientId}/treatment/{treatmentId}/edit") {
                 TreatmentEditorScreen(requireNotNull(it.arguments?.getString("patientId")),
-                    requireNotNull(it.arguments?.getString("treatmentId")), hiltViewModel()) { nav.popBackStack() }
+                    requireNotNull(it.arguments?.getString("treatmentId")), workspaceViewModel(factory)) { nav.popBackStack() }
             }
-            composable("history") { HistoryScreen(hiltViewModel(), hiltViewModel(), hiltViewModel()) }
-            composable("alerts") { AlertsScreen(hiltViewModel(), hiltViewModel()) }
+            composable("history") { HistoryScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory)) }
+            composable("alerts") { AlertsScreen(workspaceViewModel(factory), workspaceViewModel(factory)) }
+            if (!demoMode) composable("account") { accountContent() }
         }
     }
 }
+
+@Composable
+private inline fun <reified T : ViewModel> workspaceViewModel(factory: ViewModelProvider.Factory?): T =
+    if (factory == null) hiltViewModel() else viewModel(factory = factory)
 
 @Composable
 private fun WelcomeScreen(application: DispensaludApplication, onExit: () -> Unit, onEnter: () -> Unit) {
