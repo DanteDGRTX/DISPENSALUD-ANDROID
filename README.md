@@ -3,8 +3,9 @@
 Prototipo académico Android para el seguimiento de pacientes, tratamientos y eventos de dosis de un dispensador de medicamentos.
 Interfaz en español con Jetpack Compose y Material 3 en modo oscuro.
 
-**El dispositivo y los datos iniciales son de demostración.** La aplicación guarda la información localmente;
-no conecta con hardware ni dispensa medicamentos. No incorpora autenticación ficticia ni respuestas de IA simuladas.
+**El dispositivo y los datos iniciales son de demostración.** La aplicación incluye autenticación real con
+Firebase por correo/contraseña. Las cuentas verificadas muestran “Cuenta verificada; sincronización pendiente”;
+los pacientes locales se conservan en una demostración separada. No conecta con hardware ni dispensa medicamentos.
 
 ## Descargar e instalar
 
@@ -12,10 +13,15 @@ El APK del prototipo se distribuye en [Releases](https://github.com/DanteDGRTX/D
 
 1. Descarga el archivo `.apk` en un celular con Android 7.0 o superior (API 24).
 2. Ábrelo desde Archivos y permite la instalación desde esa fuente si Android lo solicita.
-3. Instala Dispensalud y pulsa **Entrar en modo demostración**.
+3. Instala Dispensalud. Puedes crear/iniciar sesión o elegir **Modo demostración** → **Entrar en modo demostración**.
+
+La primera etapa de Firebase se entrega en el APK compilado localmente; las releases anteriores
+pueden corresponder al prototipo. Ver [configuración y prueba de acceso](FIREBASE_AUTH.md).
 
 ## Funciones
 
+- **Cuenta:** registro, verificación y reenvío, acceso, recuperación, restauración y cierre de sesión con Firebase Auth.
+- Las funciones de pacientes que siguen están disponibles solo en **modo demostración** hasta implementar aislamiento por usuario.
 - **Inicio:** selección de paciente, próxima dosis existente, dosis del día, alertas y estado local del dispensador demo.
 - **Pacientes:** lista, búsqueda, registro manual, contacto de emergencia y foto local opcional con iniciales de respaldo.
 - **Tratamientos:** consulta, creación y edición de medicamento, dosis, horarios, compartimento, fechas y estado activo.
@@ -28,7 +34,8 @@ El APK del prototipo se distribuye en [Releases](https://github.com/DanteDGRTX/D
 | Capa | Tecnologías |
 |---|---|
 | Interfaz | Kotlin, Jetpack Compose, Material 3, Navigation Compose |
-| Estado | Cinco ViewModel, StateFlow, `collectAsStateWithLifecycle()` |
+| Estado | AuthViewModel y cinco ViewModel de demostración, StateFlow, `collectAsStateWithLifecycle()` |
+| Identidad | Firebase Authentication, correo/contraseña y verificación de correo |
 | Persistencia | Room, repositorios y modelos de dominio validados |
 | Inyección | Hilt y KSP |
 | Concurrencia | Kotlin coroutines y Flow |
@@ -47,7 +54,8 @@ cd DISPENSALUD-ANDROID
 Abre el proyecto en Android Studio, configura el SDK de Android con API 37 y sincroniza Gradle.
 Usa el JDK de Android Studio para iniciar el wrapper; el proyecto declara Java 25 para el daemon de Gradle mediante sus toolchains.
 La ubicación del SDK se configura localmente desde Android Studio o en un `local.properties` propio.
-Esta etapa no necesita credenciales ni claves de API.
+Coloca el archivo local `google-services.json` de la aplicación Firebase `com.dante.dispensalud`
+en `app/`. Está excluido de Git. Ver [FIREBASE_AUTH.md](FIREBASE_AUTH.md).
 
 En PowerShell:
 
@@ -67,6 +75,10 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 ## Validación del prototipo
 
+Etapa Firebase validada el 15 de noviembre de 2026: **84 pruebas unitarias**, **6
+instrumentadas** en Small_Phone API 37 y compilación debug correctas. No se crearon
+cuentas reales. Detalle y límites en [FIREBASE_AUTH.md](FIREBASE_AUTH.md).
+
 Validación realizada el 13 de noviembre de 2026:
 
 - 50 pruebas unitarias aprobadas, sin fallos ni errores.
@@ -85,6 +97,7 @@ Crear o editar un tratamiento conserva los eventos históricos y no genera nueva
 
 ## Documentación
 
+- [Firebase Auth: configuración, pruebas y recorrido en celular](FIREBASE_AUTH.md)
 - [Contrato de datos y ViewModel](DATA_LAYER.md)
 - [Entrega, pruebas, instalación y recorrido de presentación](PROTOTYPE.md)
 - [Referencia visual de Stitch](design/README.md)

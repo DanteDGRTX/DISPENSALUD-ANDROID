@@ -1,5 +1,20 @@
 # Dispensalud: datos e integración
 
+## Estado actual: Firebase Auth, 15 de noviembre de 2026
+
+La etapa 1 de Firebase se integra en `feature/antigravity-ui`, sin merge con `master`.
+Ver [FIREBASE_AUTH.md](FIREBASE_AUTH.md) para configuración, arquitectura,
+validación y recorrido en celular. Se añade autenticación real por correo/contraseña,
+Hilt, `AuthViewModel` y estados de sesión, sin depender de Firestore.
+La cuenta verificada muestra “Cuenta verificada; sincronización pendiente”.
+Room, sus fixtures, la barra inferior y las cinco pantallas existentes quedan en
+un modo demostración separado, sin asignar esos datos a ningún UID.
+El permiso INTERNET y el JSON local solo corresponden a esta nueva etapa.
+
+El resto de este documento conserva el registro histórico de la capa de datos
+y sus contratos; las referencias a ausencia de Firebase/Internet o integración
+pendiente de la interfaz describen la etapa original.
+
 Trabajo en `feature/codex-data`, sin fusionar la rama de interfaz.
 
 ## Compilación
