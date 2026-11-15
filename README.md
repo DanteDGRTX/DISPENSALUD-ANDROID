@@ -4,8 +4,8 @@ Prototipo académico Android para el seguimiento de pacientes, tratamientos y ev
 Interfaz en español con Jetpack Compose y Material 3 en modo oscuro.
 
 **El dispositivo y los datos iniciales son de demostración.** La aplicación incluye autenticación real con
-Firebase por correo/contraseña. Las cuentas verificadas muestran “Cuenta verificada; sincronización pendiente”;
-los pacientes locales se conservan en una demostración separada. No conecta con hardware ni dispensa medicamentos.
+Firebase por correo/contraseña. Cada cuenta verificada tiene pacientes y tratamientos locales propios;
+la demostración permanece separada. La sincronización sigue pendiente. No conecta con hardware ni dispensa medicamentos.
 
 ## Descargar e instalar
 
@@ -21,7 +21,7 @@ pueden corresponder al prototipo. Ver [configuración y prueba de acceso](FIREBA
 ## Funciones
 
 - **Cuenta:** registro, verificación y reenvío, acceso, recuperación, restauración y cierre de sesión con Firebase Auth.
-- Las funciones de pacientes que siguen están disponibles solo en **modo demostración** hasta implementar aislamiento por usuario.
+- Las cuentas verificadas acceden a sus datos **locales y separados por UID**. La demostración conserva datos ficticios independientes.
 - **Inicio:** selección de paciente, próxima dosis existente, dosis del día, alertas y estado local del dispensador demo.
 - **Pacientes:** lista, búsqueda, registro manual, contacto de emergencia y foto local opcional con iniciales de respaldo.
 - **Tratamientos:** consulta, creación y edición de medicamento, dosis, horarios, compartimento, fechas y estado activo.
@@ -34,7 +34,7 @@ pueden corresponder al prototipo. Ver [configuración y prueba de acceso](FIREBA
 | Capa | Tecnologías |
 |---|---|
 | Interfaz | Kotlin, Jetpack Compose, Material 3, Navigation Compose |
-| Estado | AuthViewModel y cinco ViewModel de demostración, StateFlow, `collectAsStateWithLifecycle()` |
+| Estado | AuthViewModel, AccountWorkspaceViewModel y cinco ViewModel por sesión, StateFlow, `collectAsStateWithLifecycle()` |
 | Identidad | Firebase Authentication, correo/contraseña y verificación de correo |
 | Persistencia | Room, repositorios y modelos de dominio validados |
 | Inyección | Hilt y KSP |
@@ -75,6 +75,11 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 ## Validación del prototipo
 
+Etapa de aislamiento local validada el 15 de noviembre de 2026: **99 pruebas
+unitarias**, **6 instrumentadas** en un emulador separado y APK debug compilado.
+La versión actualizada quedó abierta en Small_Phone mediante instalación sin borrado.
+Ver [LOCAL_ACCOUNTS.md](LOCAL_ACCOUNTS.md) para resultados y prueba con dos cuentas.
+
 Etapa Firebase validada el 15 de noviembre de 2026: **84 pruebas unitarias**, **6
 instrumentadas** en Small_Phone API 37 y compilación debug correctas. No se crearon
 cuentas reales. Detalle y límites en [FIREBASE_AUTH.md](FIREBASE_AUTH.md).
@@ -97,6 +102,7 @@ Crear o editar un tratamiento conserva los eventos históricos y no genera nueva
 
 ## Documentación
 
+- [Datos locales separados por cuenta, sin sincronización](LOCAL_ACCOUNTS.md)
 - [Firebase Auth: configuración, pruebas y recorrido en celular](FIREBASE_AUTH.md)
 - [Contrato de datos y ViewModel](DATA_LAYER.md)
 - [Entrega, pruebas, instalación y recorrido de presentación](PROTOTYPE.md)

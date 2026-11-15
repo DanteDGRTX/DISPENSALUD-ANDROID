@@ -1,5 +1,15 @@
 # Dispensalud: datos e integración
 
+## Estado actual: aislamiento local por cuenta
+
+El 15 de noviembre de 2026 se implementa la etapa 2 elegida por el usuario:
+una base Room por UID verificado, repositorios revocables y navegación/ViewModels
+separados por sesión, **sin sincronización**. La cuenta ahora abre pacientes y
+tratamientos locales vacíos; la demostración conserva su base sin asignarla a un UID.
+No cambia el esquema Room v1, no se fusiona `master` y no se modifica Firestore.
+Ver [LOCAL_ACCOUNTS.md](LOCAL_ACCOUNTS.md) para arquitectura, pruebas y recorrido.
+La sección Firebase siguiente describe la entrega histórica de la etapa 1.
+
 ## Estado actual: Firebase Auth, 15 de noviembre de 2026
 
 La etapa 1 de Firebase se integra en `feature/antigravity-ui`, sin merge con `master`.

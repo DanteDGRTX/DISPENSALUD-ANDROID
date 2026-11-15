@@ -1,5 +1,9 @@
 # Firebase: configuración y autenticación, etapa 1
 
+> Registro histórico de la etapa 1. La etapa 2, elegida por el usuario, ya habilita
+> datos locales aislados por cuenta y sustituye la pantalla temporal por el panel
+> propio de cada UID. No añade sincronización. Ver [LOCAL_ACCOUNTS.md](LOCAL_ACCOUNTS.md).
+
 Implementado el 15 de noviembre de 2026 en `feature/antigravity-ui`, conservando el
 historial, las pantallas de demostración y la barra inferior curva de Antigravity.
 No se fusionó `master` ni se publicaron cambios en servicios remotos.
