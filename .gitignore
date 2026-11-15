@@ -13,3 +13,5 @@
 .externalNativeBuild
 .cxx
 local.properties
+# Configuración local de Firebase; descargar el archivo del proyecto al preparar otro equipo.
+/app/google-services*.json
