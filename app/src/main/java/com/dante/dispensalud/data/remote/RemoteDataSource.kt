@@ -7,7 +7,7 @@ import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-interface RemoteDataSource {
+fun interface RemoteDataSource {
     suspend fun fetchDeviceStatus(current: DeviceStatus): AppResult<DeviceStatus>
 }
 

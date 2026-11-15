@@ -1,6 +1,6 @@
 package com.dante.dispensalud.domain
 
-enum class ErrorCode { VALIDATION, NOT_FOUND, CONFLICT, STORAGE, REMOTE, UNKNOWN }
+enum class ErrorCode { VALIDATION, NOT_FOUND, CONFLICT, STORAGE, REMOTE, ACCESS_DENIED, UNKNOWN }
 
 data class AppError(val code: ErrorCode, val message: String)
 
