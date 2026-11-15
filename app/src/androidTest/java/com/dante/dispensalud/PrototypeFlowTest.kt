@@ -50,6 +50,8 @@ class PrototypeFlowTest {
     }
 
     @Test fun demo_patient_treatment_edit_history_alerts_and_reopen() {
+        waitText("Modo demostración")
+        click("Modo demostración")
         waitText("Entrar en modo demostración")
         ui.onNodeWithText("Entrar en modo demostración").performClick()
         waitText("Tu panel de cuidado")

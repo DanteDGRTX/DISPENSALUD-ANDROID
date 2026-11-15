@@ -6,9 +6,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -19,6 +21,8 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.dante.dispensalud.DispensaludApplication
 import com.dante.dispensalud.domain.AppResult
+import com.dante.dispensalud.domain.auth.AuthSession
+import com.dante.dispensalud.viewmodel.AuthViewModel
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.screens.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
@@ -26,6 +30,22 @@ import com.dante.dispensalud.ui.theme.DispensaludColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DispensaludApp(application: DispensaludApplication) {
+    val auth: AuthViewModel = hiltViewModel()
+    val session by auth.session.collectAsStateWithLifecycle()
+    val operation by auth.operation.collectAsStateWithLifecycle()
+    var demo by rememberSaveable { mutableStateOf(false) }
+    if (session == AuthSession.SignedOut && demo) {
+        DemoApp(application, onExit = { demo = false })
+    } else {
+        AuthScreen(session, operation, auth::signIn, auth::register, auth::resetPassword,
+            auth::resendVerification, auth::refreshSession, auth::signOut, auth::clearMessage,
+            onDemo = { auth.clearMessage(); demo = true })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DemoApp(application: DispensaludApplication, onExit: () -> Unit) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -45,6 +65,9 @@ fun DispensaludApp(application: DispensaludApplication) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver")
                     }
                 },
+                actions = {
+                    IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ExitToApp, "Salir de demostración") }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DispensaludColors.Background),
             )
         },
@@ -54,7 +77,7 @@ fun DispensaludApp(application: DispensaludApplication) {
     ) { padding ->
         NavHost(nav, startDestination = "welcome", modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
             composable("welcome") {
-                WelcomeScreen(application) {
+                WelcomeScreen(application, onExit) {
                     nav.navigate("home") { popUpTo("welcome") { inclusive = true } }
                 }
             }
@@ -92,7 +115,7 @@ fun DispensaludApp(application: DispensaludApplication) {
 }
 
 @Composable
-private fun WelcomeScreen(application: DispensaludApplication, onEnter: () -> Unit) {
+private fun WelcomeScreen(application: DispensaludApplication, onExit: () -> Unit, onEnter: () -> Unit) {
     val initialization by application.demoInitialization.collectAsStateWithLifecycle()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -116,5 +139,6 @@ private fun WelcomeScreen(application: DispensaludApplication, onEnter: () -> Un
             is AppResult.Success -> PrimaryButton("Entrar en modo demostración", onEnter, Modifier.fillMaxWidth(), Icons.AutoMirrored.Outlined.ArrowForward)
         }
         Text("Sin cuenta ni conexión a Internet. Usa información ficticia para tu presentación.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+        TextButton(onClick = onExit) { Text("Volver a iniciar sesión") }
     }
 }
