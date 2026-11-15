@@ -18,4 +18,11 @@ object DispensaludColors {
     val Warning = Color(0xFFFFB547)
     val Error = Color(0xFFFF5C5C)
     val OnStatus = Color(0xFF0B0E14)
+
+    // Barra de navegación inferior con curva activa.
+    val NavAccent = Color(0xFF2FD4FF)
+    val NavInactive = Color(0xFFA9B3C1)
+    val NavSurfaceTop = Color(0xFF131A27)
+    val NavSurfaceBottom = Color(0xFF0E121B)
+    val NavBorder = Color(0xFF26324A)
 }

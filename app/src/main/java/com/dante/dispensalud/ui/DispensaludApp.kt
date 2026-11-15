@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,21 +23,13 @@ import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.screens.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 
-private data class Destination(val route: String, val title: String, val icon: ImageVector)
-private val destinations = listOf(
-    Destination("home", "Inicio", Icons.Outlined.Home),
-    Destination("patients", "Pacientes", Icons.Outlined.People),
-    Destination("history", "Historial", Icons.Outlined.History),
-    Destination("alerts", "Alertas", Icons.Outlined.Notifications),
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DispensaludApp(application: DispensaludApplication) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val main = destinations.any { it.route == route }
+    val main = isMainDestination(entry?.destination)
     Scaffold(
         containerColor = DispensaludColors.Background,
         topBar = {
@@ -58,27 +49,7 @@ fun DispensaludApp(application: DispensaludApplication) {
             )
         },
         bottomBar = {
-            if (main) NavigationBar(containerColor = DispensaludColors.Card) {
-                destinations.forEach { destination ->
-                    NavigationBarItem(
-                        selected = route == destination.route,
-                        onClick = {
-                            nav.navigate(destination.route) {
-                                popUpTo("home") { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(destination.icon, null) },
-                        label = { Text(destination.title, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = DispensaludColors.TextPrimary,
-                            selectedTextColor = DispensaludColors.Primary,
-                            indicatorColor = DispensaludColors.PrimaryContainer,
-                        ),
-                    )
-                }
-            }
+            if (main) DispensaludBottomBar(entry?.destination, onNavigate = nav::navigateToMainTab)
         },
     ) { padding ->
         NavHost(nav, startDestination = "welcome", modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
