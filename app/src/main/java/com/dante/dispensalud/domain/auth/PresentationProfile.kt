@@ -16,6 +16,10 @@ enum class PresentationProfile(val label: String) {
 interface ProfilePreferences {
     fun read(uid: String): PresentationProfile?
     fun save(uid: String, profile: PresentationProfile)
+    fun observe(uid: String): kotlinx.coroutines.flow.Flow<PresentationProfile?> = kotlinx.coroutines.flow.flowOf(read(uid))
+    fun compareAndSet(uid: String, expected: PresentationProfile?, value: PresentationProfile): Boolean = synchronized(this) {
+        if (read(uid) != expected) false else { save(uid, value); true }
+    }
 }
 
 data class ProfileSelectionState(val uid: String? = null, val profile: PresentationProfile? = null)

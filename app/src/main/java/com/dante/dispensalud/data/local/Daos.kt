@@ -10,10 +10,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PatientDao {
-    @Query("SELECT * FROM patients ORDER BY nombre COLLATE NOCASE, id")
+    @Query("SELECT * FROM patients WHERE id NOT IN (SELECT id FROM sync_records WHERE collection = 'patients' AND deleted = 1) ORDER BY nombre COLLATE NOCASE, id")
     fun observeAll(): Flow<List<PatientEntity>>
     @Query("SELECT * FROM patients WHERE id = :id")
     suspend fun find(id: String): PatientEntity?
+    @Query("SELECT * FROM patients") suspend fun snapshot(): List<PatientEntity>
     @Insert suspend fun insert(patient: PatientEntity)
     @Update suspend fun update(patient: PatientEntity): Int
     @Transaction
@@ -23,10 +24,11 @@ interface PatientDao {
 
 @Dao
 interface TreatmentDao {
-    @Query("SELECT * FROM treatments WHERE (:patientId IS NULL OR patientId = :patientId) ORDER BY fechaInicio, id")
+    @Query("SELECT * FROM treatments WHERE (:patientId IS NULL OR patientId = :patientId) AND id NOT IN (SELECT id FROM sync_records WHERE collection = 'treatments' AND deleted = 1) AND patientId NOT IN (SELECT id FROM sync_records WHERE collection = 'patients' AND deleted = 1) ORDER BY fechaInicio, id")
     fun observeAll(patientId: String?): Flow<List<TreatmentEntity>>
     @Query("SELECT * FROM treatments WHERE id = :id")
     suspend fun find(id: String): TreatmentEntity?
+    @Query("SELECT * FROM treatments") suspend fun snapshot(): List<TreatmentEntity>
     @Insert suspend fun insert(treatment: TreatmentEntity)
     @Update suspend fun update(treatment: TreatmentEntity): Int
     @Transaction
@@ -39,6 +41,9 @@ interface DoseDao {
     @Query("""
         SELECT * FROM dose_events
         WHERE (:patientId IS NULL OR patientId = :patientId)
+          AND id NOT IN (SELECT id FROM sync_records WHERE collection = 'doseEvents' AND deleted = 1)
+          AND patientId NOT IN (SELECT id FROM sync_records WHERE collection = 'patients' AND deleted = 1)
+          AND treatmentId NOT IN (SELECT id FROM sync_records WHERE collection = 'treatments' AND deleted = 1)
           AND (:fromMillis IS NULL OR fechaHoraProgramada >= :fromMillis)
           AND (:untilMillis IS NULL OR fechaHoraProgramada < :untilMillis)
           AND (:status IS NULL OR estado = :status)
@@ -47,6 +52,7 @@ interface DoseDao {
     fun observeAll(patientId: String?, fromMillis: Long?, untilMillis: Long?, status: String?): Flow<List<DoseEventEntity>>
     @Query("SELECT * FROM dose_events WHERE id = :id")
     suspend fun find(id: String): DoseEventEntity?
+    @Query("SELECT * FROM dose_events") suspend fun snapshot(): List<DoseEventEntity>
     @Insert suspend fun insert(dose: DoseEventEntity)
     @Update suspend fun update(dose: DoseEventEntity): Int
 }
@@ -64,9 +70,12 @@ interface DeviceDao {
 
 @Dao
 interface AlertDao {
-    @Query("SELECT * FROM app_alerts WHERE (:patientId IS NULL OR patientId = :patientId) ORDER BY fecha DESC, id")
+    @Query("SELECT * FROM app_alerts WHERE (:patientId IS NULL OR patientId = :patientId) AND id NOT IN (SELECT id FROM sync_records WHERE collection = 'alerts' AND deleted = 1) AND patientId NOT IN (SELECT id FROM sync_records WHERE collection = 'patients' AND deleted = 1) ORDER BY fecha DESC, id")
     fun observeAll(patientId: String?): Flow<List<AppAlertEntity>>
     @Insert suspend fun insert(alert: AppAlertEntity)
+    @Query("SELECT * FROM app_alerts WHERE id = :id") suspend fun find(id: String): AppAlertEntity?
+    @Query("SELECT * FROM app_alerts") suspend fun snapshot(): List<AppAlertEntity>
+    @Update suspend fun update(alert: AppAlertEntity): Int
     @Query("UPDATE app_alerts SET leida = 1 WHERE id = :id")
     suspend fun markRead(id: String): Int
 }

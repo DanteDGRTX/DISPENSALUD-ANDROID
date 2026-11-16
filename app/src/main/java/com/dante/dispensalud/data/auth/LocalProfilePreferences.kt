@@ -7,13 +7,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 
 /** Archivo propio de UI, separado de Firebase y Room. No contiene correo ni contraseña. */
 @Singleton
 class LocalProfilePreferences @Inject constructor(@param:ApplicationContext context: Context) : ProfilePreferences {
     private val preferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
-    override fun read(uid: String): PresentationProfile? {
+    @Synchronized override fun read(uid: String): PresentationProfile? {
         val key = key(uid)
         val raw = preferences.all[key] as? String
         val profile = PresentationProfile.fromStored(raw)
@@ -22,8 +24,23 @@ class LocalProfilePreferences @Inject constructor(@param:ApplicationContext cont
         return profile
     }
 
-    override fun save(uid: String, profile: PresentationProfile) {
+    @Synchronized override fun save(uid: String, profile: PresentationProfile) {
         preferences.edit().putString(key(uid), profile.label).apply()
+    }
+
+    override fun observe(uid: String) = callbackFlow {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key(uid)) trySend(read(uid))
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        trySend(read(uid))
+        awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    @Synchronized override fun compareAndSet(uid: String, expected: PresentationProfile?, value: PresentationProfile): Boolean {
+        if (read(uid) != expected) return false
+        save(uid, value)
+        return true
     }
 
     companion object {

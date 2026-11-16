@@ -19,11 +19,15 @@ class AccountDataSessionFactory @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val auth: AuthRepository,
     private val zone: ZoneId,
+    private val syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
 ) {
+    /** Constructor compatible para pruebas de persistencia sin transporte. Hilt usa el primario. */
+    constructor(context: Context, auth: AuthRepository, zone: ZoneId) : this(context, auth, zone, null)
     /** Llamar desde IO. Se abre y valida el esquema antes de exponer la cuenta en la UI. */
     fun open(uid: String): AccountDataSession {
         check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La cuenta no está verificada" }
-        val db = Room.databaseBuilder(context, AppDatabase::class.java, accountDatabaseName(uid)).build()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, accountDatabaseName(uid))
+            .addMigrations(AppDatabase.MIGRATION_1_2).build()
         try {
             db.openHelper.writableDatabase
             check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La sesión cambió" }
@@ -33,7 +37,7 @@ class AccountDataSessionFactory @Inject constructor(
             }
             return AccountDataSession(uid, db, auth.session,
                 RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone),
-                RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db))
+                RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory)
         } catch (error: Exception) {
             db.close()
             throw error

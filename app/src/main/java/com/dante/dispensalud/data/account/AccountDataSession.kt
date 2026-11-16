@@ -12,6 +12,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.dante.dispensalud.data.sync.*
+import com.dante.dispensalud.domain.sync.*
 
 /** Una sesión fija para un UID. Nunca cambia de base para atender una operación antigua. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -25,6 +27,7 @@ class AccountDataSession internal constructor(
     devices: DeviceRepository,
     alerts: AlertRepository,
     observerDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    syncFactory: AccountSyncFactory? = null,
 ) {
     val instanceId: String = UUID.randomUUID().toString()
     private val active = MutableStateFlow(true)
@@ -32,6 +35,9 @@ class AccountDataSession internal constructor(
     private var closed = false
     private val scope = CoroutineScope(SupervisorJob() + observerDispatcher)
     private val auth = authSession
+    private val journal = SyncJournal(database, uid, syncFactory?.profiles)
+    private val syncController = syncFactory?.create(uid, journal) { isActive }
+    val sync: AccountSync? get() = syncController
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -41,13 +47,14 @@ class AccountDataSession internal constructor(
 
     val isActive: Boolean get() = active.value && (auth.value as? AuthSession.Verified)?.user?.uid == uid
 
-    fun revoke() { active.value = false }
+    fun revoke() { active.value = false; syncController?.stop() }
 
     suspend fun close() {
         revoke()
         scope.cancel()
         // Una escritura en curso debe terminar o revertirse antes de cerrar Room.
         withContext(NonCancellable + Dispatchers.IO) {
+            syncController?.awaitStopped()
             operations.withLock {
                 if (!closed) { closed = true; database.close() }
             }
@@ -66,7 +73,7 @@ class AccountDataSession internal constructor(
         else source().map { if (isActive) it else AppResult.Failure(accessError) }
     }
 
-    private suspend fun write(action: suspend () -> AppResult<Unit>): AppResult<Unit> = operations.withLock {
+    private suspend fun write(kind: SyncCollection? = null, id: String? = null, action: suspend () -> AppResult<Unit>): AppResult<Unit> = operations.withLock {
         repositoryResult {
             ensureActive()
             database.withTransaction {
@@ -75,26 +82,29 @@ class AccountDataSession internal constructor(
                     is AppResult.Failure -> throw RepositoryException(result.error)
                     is AppResult.Success -> Unit
                 }
+                if (kind != null) journal.enqueue(kind, requireNotNull(id))
                 // Si cambia la sesión durante la escritura, la transacción se revierte.
                 ensureActive()
             }
+            syncController?.requestSync()
+            Unit
         }
     }
 
     val patients: PatientRepository = object : PatientRepository {
         override fun observeAll() = observe { patients.observeAll() }
-        override suspend fun create(patient: Patient) = write { patients.create(patient) }
-        override suspend fun update(patient: Patient) = write { patients.update(patient) }
+        override suspend fun create(patient: Patient) = write(SyncCollection.PATIENTS, patient.id) { patients.create(patient) }
+        override suspend fun update(patient: Patient) = write(SyncCollection.PATIENTS, patient.id) { patients.update(patient) }
     }
     val treatments: TreatmentRepository = object : TreatmentRepository {
         override fun observeAll(patientId: String?) = observe { treatments.observeAll(patientId) }
-        override suspend fun create(treatment: Treatment) = write { treatments.create(treatment) }
-        override suspend fun update(treatment: Treatment) = write { treatments.update(treatment) }
+        override suspend fun create(treatment: Treatment) = write(SyncCollection.TREATMENTS, treatment.id) { treatments.create(treatment) }
+        override suspend fun update(treatment: Treatment) = write(SyncCollection.TREATMENTS, treatment.id) { treatments.update(treatment) }
     }
     val doses: DoseRepository = object : DoseRepository {
         override fun observeAll(filter: HistoryFilter) = observe { doses.observeAll(filter) }
-        override suspend fun create(dose: DoseEvent) = write { doses.create(dose) }
-        override suspend fun update(dose: DoseEvent) = write { doses.update(dose) }
+        override suspend fun create(dose: DoseEvent) = write(SyncCollection.DOSES, dose.id) { doses.create(dose) }
+        override suspend fun update(dose: DoseEvent) = write(SyncCollection.DOSES, dose.id) { doses.update(dose) }
     }
     val devices: DeviceRepository = object : DeviceRepository {
         override fun observe(patientId: String) = observe { devices.observe(patientId) }
@@ -103,8 +113,8 @@ class AccountDataSession internal constructor(
     }
     val alerts: AlertRepository = object : AlertRepository {
         override fun observeAll(patientId: String?) = observe { alerts.observeAll(patientId) }
-        override suspend fun create(alert: AppAlert) = write { alerts.create(alert) }
-        override suspend fun markRead(id: String) = write { alerts.markRead(id) }
+        override suspend fun create(alert: AppAlert) = write(SyncCollection.ALERTS, alert.id) { alerts.create(alert) }
+        override suspend fun markRead(id: String) = write(SyncCollection.ALERTS, id) { alerts.markRead(id) }
     }
 
     private companion object {

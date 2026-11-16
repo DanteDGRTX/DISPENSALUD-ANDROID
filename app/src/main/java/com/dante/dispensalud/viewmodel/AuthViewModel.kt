@@ -13,6 +13,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -29,14 +30,14 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository, 
 
     init {
         viewModelScope.launch {
-            session.map(::profileUid).distinctUntilChanged().collect { uid ->
+            session.map(::profileUid).distinctUntilChanged().collectLatest { uid ->
                 if (uid == null) {
                     mutableProfile.value = ProfileSelectionState()
                     if (session.value == AuthSession.SignedOut) draftProfile = null
                 } else {
                     draftProfile?.let { profiles.save(uid, it) }
                     draftProfile = null
-                    mutableProfile.value = ProfileSelectionState(uid, profiles.read(uid))
+                    profiles.observe(uid).collect { mutableProfile.value = ProfileSelectionState(uid, it) }
                 }
             }
         }

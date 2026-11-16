@@ -7,6 +7,8 @@ import com.dante.dispensalud.data.account.AccountDataSession
 import com.dante.dispensalud.data.account.AccountDataSessionFactory
 import com.dante.dispensalud.domain.auth.AuthRepository
 import com.dante.dispensalud.domain.auth.AuthSession
+import com.dante.dispensalud.domain.sync.*
+import com.dante.dispensalud.domain.AppResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.ZoneId
@@ -20,6 +22,7 @@ sealed interface AccountWorkspaceState {
     data object Error : AccountWorkspaceState
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AccountWorkspaceViewModel @Inject constructor(
     private val auth: AuthRepository,
@@ -29,6 +32,12 @@ class AccountWorkspaceViewModel @Inject constructor(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<AccountWorkspaceState>(AccountWorkspaceState.Loading)
     val state = mutableState.asStateFlow()
+    /** Contrato aditivo: la UI existente puede seguir usando únicamente state. */
+    val syncState: StateFlow<SyncState> = state.flatMapLatest { workspace ->
+        (workspace as? AccountWorkspaceState.Ready)?.session?.sync?.state ?: flowOf(SyncState())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, SyncState())
+    private val mutableSyncOperation = MutableStateFlow<UiState<Unit>>(UiState.Empty)
+    val syncOperationState = mutableSyncOperation.asStateFlow()
     private val revision = MutableStateFlow(0)
     private var current: AccountDataSession? = null
 
@@ -37,6 +46,7 @@ class AccountWorkspaceViewModel @Inject constructor(
             combine(auth.session.map { (it as? AuthSession.Verified)?.user?.uid }.distinctUntilChanged(), revision) { uid, _ -> uid }
                 .collectLatest { uid ->
                     mutableState.value = AccountWorkspaceState.Loading
+                    mutableSyncOperation.value = UiState.Empty
                     val previous = current
                     current = null
                     previous?.close()
@@ -61,6 +71,26 @@ class AccountWorkspaceViewModel @Inject constructor(
     }
 
     fun retry() { revision.value++ }
+    fun syncNow() { current?.takeIf { it.isActive }?.sync?.requestSync() }
+    suspend fun syncConflicts(): AppResult<List<SyncConflict>> = current?.takeIf { it.isActive }?.sync?.conflicts()
+        ?: AppResult.Failure(com.dante.dispensalud.domain.AppError(com.dante.dispensalud.domain.ErrorCode.ACCESS_DENIED, "No hay una sesión de sincronización activa"))
+    fun resolveSyncConflict(collection: SyncCollection, id: String, resolution: ConflictResolution) = syncOperation {
+        it.resolve(collection, id, resolution)
+    }
+    fun deleteSyncedRecord(collection: SyncCollection, id: String) = syncOperation { it.delete(collection, id) }
+    private fun syncOperation(action: suspend (AccountSync) -> AppResult<Unit>) {
+        if (mutableSyncOperation.value == UiState.Loading) return
+        val session = current?.takeIf { it.isActive } ?: return
+        val controller = session.sync ?: return
+        mutableSyncOperation.value = UiState.Loading
+        viewModelScope.launch {
+            val result = action(controller)
+            if (current === session && session.isActive) mutableSyncOperation.value = when (result) {
+                is AppResult.Success -> UiState.Success(Unit)
+                is AppResult.Failure -> UiState.Error(result.error)
+            }
+        }
+    }
     fun revoke() { current?.revoke() }
 
     override fun onCleared() {

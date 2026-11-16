@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 @HiltAndroidApp
 class DispensaludApplication : Application() {
     @Inject lateinit var demoDataSeeder: DemoDataSeeder
+    @Inject lateinit var syncLifecycle: com.dante.dispensalud.data.sync.ForegroundSyncLifecycle
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _demoInitialization = MutableStateFlow<AppResult<Boolean>?>(null)
     val demoInitialization: StateFlow<AppResult<Boolean>?> = _demoInitialization.asStateFlow()
@@ -25,6 +26,7 @@ class DispensaludApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(syncLifecycle)
         retryDemoInitialization()
     }
 

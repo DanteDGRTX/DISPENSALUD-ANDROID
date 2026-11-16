@@ -17,7 +17,8 @@ import javax.inject.Singleton
 object DataModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, "dispensalud.db").build()
+        Room.databaseBuilder(context, AppDatabase::class.java, "dispensalud.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2).build()
 
     @Provides fun patientDao(db: AppDatabase): PatientDao = db.patientDao()
     @Provides fun treatmentDao(db: AppDatabase): TreatmentDao = db.treatmentDao()
