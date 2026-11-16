@@ -1,0 +1,5 @@
+# Conservar la exportación original local sin versionar binarios ni HTML con imágenes base64.
+*.zip
+*.png
+*.svg
+*.html
