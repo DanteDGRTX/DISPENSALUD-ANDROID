@@ -16,13 +16,19 @@ android {
         applicationId = "com.dante.dispensalud"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1-private-photos"
+        buildConfigField("String", "PHOTO_API_BASE_URL", "\"https://www.dispensalud.site\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            val photoBase = providers.gradleProperty("photoApiBaseUrl").orElse("https://www.dispensalud.site").get()
+            require(photoBase.matches(Regex("https://(?:www|app)\\.dispensalud\\.site|http://(?:10\\.0\\.2\\.2|127\\.0\\.0\\.1):[0-9]+")))
+            buildConfigField("String", "PHOTO_API_BASE_URL", "\"$photoBase\"")
+        }
         release {
             optimization {
                 enable = false
@@ -36,6 +42,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true

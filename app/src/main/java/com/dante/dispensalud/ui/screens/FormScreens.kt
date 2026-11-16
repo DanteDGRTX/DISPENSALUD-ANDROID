@@ -173,7 +173,9 @@ fun PatientFormScreen(
         ScreenHeading(if (original == null) "Agregar paciente" else "Editar paciente", "Los campos con * son obligatorios.")
         PatientAvatar(name, photo, size = 72.dp)
         SecondaryButton("Elegir foto local", { picker.launch(arrayOf("image/*")) }, enabled = !busy, icon = Icons.Outlined.AddPhotoAlternate)
-        if (photo != null) TextButton(onClick = { photo = null }, enabled = !busy) { Text("Quitar foto") }
+        if (photo != null) TextButton(onClick = { photo = null }, enabled = !busy) { Text("Quitar referencia local") }
+        if(original!=null) PrivatePhotoControls("patient:${original.id}",name,localPhoto=photo,allowPick=false)
+        else Text("Guarda el paciente primero; después podrás compartir su foto local.")
         FormField(name, { name = it; error = null }, "Nombre completo *", !busy)
         FormField(age, { age = it; error = null }, "Edad *", !busy, KeyboardType.Number, "Entre 0 y 130 años")
         FormField(contact, { contact = it; error = null }, "Contacto de emergencia *", !busy, hint = "Nombre y teléfono de contacto")

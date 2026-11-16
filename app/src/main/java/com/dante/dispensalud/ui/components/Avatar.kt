@@ -46,8 +46,8 @@ fun initialsOf(name: String): String = name.trim()
  * muestra las iniciales. Nunca depende de enlaces remotos.
  */
 @Composable
-fun PatientAvatar(name: String, photo: String?, modifier: Modifier = Modifier, size: Dp = 52.dp) {
-    val bitmap = rememberUriBitmap(photo, maxSizePx = 256)
+fun PatientAvatar(name: String, photo: String?, modifier: Modifier = Modifier, size: Dp = 52.dp, subject: String? = null) {
+    val bitmap = if(subject==null) rememberUriBitmap(photo, maxSizePx = 256) else rememberPrivatePhoto(subject,photo)
     Box(
         modifier = modifier
             .size(size)
@@ -90,6 +90,7 @@ internal fun decodeSampled(context: Context, uri: Uri, maxSizePx: Int): Bitmap? 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth > 16384 || bounds.outHeight > 16384 || bounds.outWidth.toLong()*bounds.outHeight > 67108864) return null
         var sample = 1
         while (bounds.outWidth / sample > maxSizePx || bounds.outHeight / sample > maxSizePx) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }

@@ -58,7 +58,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 item {
                     DsCard(onClick = { onTreatments(data.patient.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            PatientAvatar(data.patient.nombre, data.patient.foto)
+                            PatientAvatar(data.patient.nombre, data.patient.foto, subject = "patient:${data.patient.id}")
                             Column(Modifier.weight(1f)) {
                                 Text(data.patient.nombre, style = MaterialTheme.typography.titleLarge)
                                 Text("${data.patient.edad} años · Ver tratamientos", color = DispensaludColors.TextSecondary)
