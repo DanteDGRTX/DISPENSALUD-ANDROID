@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -14,17 +15,22 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dante.dispensalud.domain.model.Patient
 import com.dante.dispensalud.domain.model.Treatment
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
@@ -32,14 +38,43 @@ import com.dante.dispensalud.ui.util.*
 import com.dante.dispensalud.viewmodel.*
 
 @Composable
-private fun FormField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean,
-    keyboard: KeyboardType = KeyboardType.Text, hint: String? = null, multiline: Boolean = false) {
+private fun FormField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    enabled: Boolean,
+    keyboard: KeyboardType = KeyboardType.Text,
+    hint: String? = null,
+    multiline: Boolean = false,
+    last: Boolean = false,
+    onDone: (() -> Unit)? = null,
+) {
     val focus = LocalFocusManager.current
-    OutlinedTextField(value, onChange, label = { Text(label) }, enabled = enabled,
-        modifier = Modifier.fillMaxWidth(), singleLine = !multiline, minLines = if (multiline) 3 else 1,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = if (multiline) ImeAction.Default else ImeAction.Next),
-        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-        supportingText = hint?.let { { Text(it) } })
+    val softwareKeyboard = LocalSoftwareKeyboardController.current
+    val imeAction = when {
+        multiline -> ImeAction.Default
+        last -> ImeAction.Done
+        else -> ImeAction.Next
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = !multiline,
+        minLines = if (multiline) 3 else 1,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focus.moveFocus(FocusDirection.Down) },
+            onDone = {
+                softwareKeyboard?.hide()
+                focus.clearFocus()
+                onDone?.invoke()
+            },
+        ),
+        supportingText = hint?.let { { Text(it) } },
+    )
 }
 
 @Composable
@@ -49,18 +84,72 @@ private fun FormError(message: String?) {
 }
 
 @Composable
-fun PatientFormScreen(vm: PatientsViewModel, onSaved: () -> Unit) {
+internal fun DiscardChangesDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = DispensaludColors.Card,
+                contentColor = DispensaludColors.TextPrimary,
+                border = androidx.compose.foundation.BorderStroke(1.dp, DispensaludColors.Border),
+            ) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text("¿Descartar cambios?", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Tienes cambios sin guardar. Si sales ahora, se perderán los datos ingresados.",
+                        color = DispensaludColors.TextSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Seguir editando", color = DispensaludColors.Primary)
+                        }
+                        TextButton(onClick = onConfirm) {
+                            Text("Descartar", color = DispensaludColors.Error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PatientFormScreen(
+    vm: PatientsViewModel,
+    onSaved: () -> Unit,
+    original: Patient? = null,
+    onUpdate: ((Patient) -> Unit)? = null,
+) {
     val operation by vm.operationState.collectAsStateWithLifecycle()
-    var name by rememberSaveable { mutableStateOf("") }
-    var age by rememberSaveable { mutableStateOf("") }
-    var contact by rememberSaveable { mutableStateOf("") }
-    var notes by rememberSaveable { mutableStateOf("") }
-    var photo by rememberSaveable { mutableStateOf<String?>(null) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var submitted by rememberSaveable { mutableStateOf(false) }
+    val initialName = original?.nombre.orEmpty()
+    val initialAge = original?.edad?.toString().orEmpty()
+    val initialContact = original?.contactoEmergencia.orEmpty()
+    val initialNotes = original?.notas.orEmpty()
+    val initialPhoto = original?.foto
+    var name by rememberSaveable(original?.id) { mutableStateOf(initialName) }
+    var age by rememberSaveable(original?.id) { mutableStateOf(initialAge) }
+    var contact by rememberSaveable(original?.id) { mutableStateOf(initialContact) }
+    var notes by rememberSaveable(original?.id) { mutableStateOf(initialNotes) }
+    var photo by rememberSaveable(original?.id) { mutableStateOf<String?>(initialPhoto) }
+    var error by rememberSaveable(original?.id) { mutableStateOf<String?>(null) }
+    var submitted by rememberSaveable(original?.id) { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable(original?.id) { mutableStateOf(false) }
     val busy = operation.isRunning || submitted
+    val dirty = name != initialName || age != initialAge || contact != initialContact ||
+        notes != initialNotes || photo != initialPhoto
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) try {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -71,9 +160,17 @@ fun PatientFormScreen(vm: PatientsViewModel, onSaved: () -> Unit) {
         submitted = false
         if (vm.operationState.value == UiState.Empty) error = it.message
     })
-    BackHandler(busy) { /* Esperar a que termine la escritura local. */ }
+    if (confirmDiscard) {
+        DiscardChangesDialog(
+            onConfirm = { confirmDiscard = false; onSaved() },
+            onDismiss = { confirmDiscard = false },
+        )
+    }
+    BackHandler(busy || dirty) {
+        if (!busy) confirmDiscard = true
+    }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ScreenHeading("Agregar paciente", "Los campos con * son obligatorios.")
+        ScreenHeading(if (original == null) "Agregar paciente" else "Editar paciente", "Los campos con * son obligatorios.")
         PatientAvatar(name, photo, size = 72.dp)
         SecondaryButton("Elegir foto local", { picker.launch(arrayOf("image/*")) }, enabled = !busy, icon = Icons.Outlined.AddPhotoAlternate)
         if (photo != null) TextButton(onClick = { photo = null }, enabled = !busy) { Text("Quitar foto") }
@@ -84,11 +181,17 @@ fun PatientFormScreen(vm: PatientsViewModel, onSaved: () -> Unit) {
         FormError(error)
         if (operation is UiState.Error) OperationErrorText((operation as UiState.Error).error)
         PrimaryButton("Guardar paciente", {
+            if (busy) return@PrimaryButton
             error = null
             try {
-                val patient = validatePatientForm(name, age, contact, photo, notes)
+                val patient = validatePatientForm(name, age, contact, photo, notes, original)
+                keyboard?.hide()
                 focus.clearFocus()
-                vm.addPatient(patient.nombre, patient.edad, patient.contactoEmergencia, patient.foto, patient.notas)
+                if (original == null) {
+                    vm.addPatient(patient.nombre, patient.edad, patient.contactoEmergencia, patient.foto, patient.notas)
+                } else {
+                    onUpdate?.invoke(patient)
+                }
                 submitted = true
             } catch (invalid: IllegalArgumentException) { error = invalid.message }
         }, Modifier.fillMaxWidth(), Icons.Outlined.Save, loading = busy)
@@ -103,11 +206,21 @@ fun TreatmentEditorScreen(patientId: String, treatmentId: String?, vm: Treatment
     if (treatmentId == null) TreatmentForm(patientId, null, vm, onSaved)
     else when (val current = state) {
         UiState.Loading -> LoadingState()
-        UiState.Empty -> EmptyState("Tratamiento no disponible", "Vuelve al paciente y consulta sus tratamientos.")
+        UiState.Empty -> EmptyState(
+            title = "Tratamiento no disponible",
+            message = "Vuelve al paciente y consulta sus tratamientos.",
+            actionLabel = "Volver al paciente",
+            onAction = onSaved,
+        )
         is UiState.Error -> ErrorState(current.error, vm::retry)
         is UiState.Success -> {
             val original = current.data.find { it.id == treatmentId && it.patientId == patientId }
-            if (original == null) EmptyState("Tratamiento no disponible", "Vuelve al paciente y consulta sus tratamientos.")
+            if (original == null) EmptyState(
+                title = "Tratamiento no disponible",
+                message = "Vuelve al paciente y consulta sus tratamientos.",
+                actionLabel = "Volver al paciente",
+                onAction = onSaved,
+            )
             else key(original.id) { TreatmentForm(patientId, original, vm, onSaved) }
         }
     }
@@ -116,22 +229,41 @@ fun TreatmentEditorScreen(patientId: String, treatmentId: String?, vm: Treatment
 @Composable
 private fun TreatmentForm(patientId: String, original: Treatment?, vm: TreatmentViewModel, onSaved: () -> Unit) {
     val operation by vm.operationState.collectAsStateWithLifecycle()
-    var medicine by rememberSaveable { mutableStateOf(original?.medicamento.orEmpty()) }
-    var dose by rememberSaveable { mutableStateOf(original?.dosis.orEmpty()) }
-    var times by rememberSaveable { mutableStateOf(original?.horarios?.joinToString { Formats.time(it) }.orEmpty()) }
-    var compartment by rememberSaveable { mutableStateOf(original?.compartimento?.toString().orEmpty()) }
-    var start by rememberSaveable { mutableStateOf((original?.fechaInicio ?: Formats.today()).toString()) }
-    var end by rememberSaveable { mutableStateOf(original?.fechaFin?.toString().orEmpty()) }
-    var active by rememberSaveable { mutableStateOf(original?.activo ?: true) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var submitted by rememberSaveable { mutableStateOf(false) }
+    val initialMedicine = original?.medicamento.orEmpty()
+    val initialDose = original?.dosis.orEmpty()
+    val initialTimes = original?.horarios?.joinToString { Formats.time(it) }.orEmpty()
+    val initialCompartment = original?.compartimento?.toString().orEmpty()
+    val initialStart = rememberSaveable(original?.id) { (original?.fechaInicio ?: Formats.today()).toString() }
+    val initialEnd = original?.fechaFin?.toString().orEmpty()
+    val initialActive = original?.activo ?: true
+    var medicine by rememberSaveable(original?.id) { mutableStateOf(initialMedicine) }
+    var dose by rememberSaveable(original?.id) { mutableStateOf(initialDose) }
+    var times by rememberSaveable(original?.id) { mutableStateOf(initialTimes) }
+    var compartment by rememberSaveable(original?.id) { mutableStateOf(initialCompartment) }
+    var start by rememberSaveable(original?.id) { mutableStateOf(initialStart) }
+    var end by rememberSaveable(original?.id) { mutableStateOf(initialEnd) }
+    var active by rememberSaveable(original?.id) { mutableStateOf(initialActive) }
+    var error by rememberSaveable(original?.id) { mutableStateOf<String?>(null) }
+    var submitted by rememberSaveable(original?.id) { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable(original?.id) { mutableStateOf(false) }
     val busy = operation.isRunning || submitted
+    val dirty = medicine != initialMedicine || dose != initialDose || times != initialTimes ||
+        compartment != initialCompartment || start != initialStart || end != initialEnd || active != initialActive
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     OperationEffect(vm.operationState, submitted, onSuccess = { submitted = false; onSaved() }, onError = {
         submitted = false
         if (vm.operationState.value == UiState.Empty) error = it.message
     })
-    BackHandler(busy) { }
+    if (confirmDiscard) {
+        DiscardChangesDialog(
+            onConfirm = { confirmDiscard = false; onSaved() },
+            onDismiss = { confirmDiscard = false },
+        )
+    }
+    BackHandler(busy || dirty) {
+        if (!busy) confirmDiscard = true
+    }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ScreenHeading(if (original == null) "Agregar tratamiento" else "Editar tratamiento", "Registro manual · campos con * obligatorios")
         FormField(medicine, { medicine = it; error = null }, "Medicamento *", !busy)
@@ -139,7 +271,7 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
         FormField(times, { times = it; error = null }, "Horarios *", !busy, hint = "Formato de 24 horas: 08:00, 20:00. Sin repetir.")
         FormField(compartment, { compartment = it; error = null }, "Compartimento *", !busy, KeyboardType.Number, "Número del 1 al 28")
         FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
-        FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.")
+        FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Tratamiento activo", modifier = Modifier.weight(1f).padding(top = 12.dp))
             Switch(active, { active = it }, enabled = !busy)
@@ -148,9 +280,11 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
         FormError(error)
         if (operation is UiState.Error) OperationErrorText((operation as UiState.Error).error)
         PrimaryButton("Guardar tratamiento", {
+            if (busy) return@PrimaryButton
             error = null
             try {
                 val treatment = validateTreatmentForm(patientId, original, medicine, dose, times, compartment, start, end, active)
+                keyboard?.hide()
                 focus.clearFocus()
                 if (original == null) vm.createTreatment(patientId, treatment.medicamento, treatment.dosis, treatment.horarios,
                     treatment.compartimento, treatment.fechaInicio, treatment.fechaFin, treatment.activo)

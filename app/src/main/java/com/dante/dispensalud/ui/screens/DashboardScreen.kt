@@ -25,9 +25,16 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
     val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(selected) { vm.selectPatient(selected) }
+    LaunchedEffect(selected) {
+        vm.selectPatient(selected)
+        treatmentsVM.selectPatient(selected)
+    }
     val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty().associateBy { it.id }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         item { ScreenHeading("Tu panel de cuidado", Formats.dayHeader(Formats.today())) }
         item {
             PatientDirectory(patients, patientsVM::retry) {
@@ -102,6 +109,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 if (operation is UiState.Loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (operation is UiState.Error) item { OperationErrorText((operation as UiState.Error).error) }
                 if (demoMode && operation is UiState.Success) item { Text("Sincronización de demostración guardada.", color = DispensaludColors.Success) }
+                if (treatments is UiState.Error) item { ErrorState((treatments as UiState.Error).error, treatmentsVM::retry) }
                 item { SectionTitle("Dosis de hoy") }
                 if (data.dosisDelDia.isEmpty()) item { DsCard { Text("No hay eventos registrados para hoy.") } }
                 items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId]) }

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,27 +19,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dante.dispensalud.R
@@ -231,3 +239,156 @@ fun OperationErrorText(error: AppError, modifier: Modifier = Modifier) {
         Text(errorMessage(error), color = DispensaludColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+/**
+ * Estados visuales reutilizables para la sincronización con la nube.
+ * Preparados para conectarse al contrato real de Firestore que entregará Codex.
+ */
+@Immutable
+sealed interface SyncVisualState {
+    data object Syncing : SyncVisualState
+    data class PendingChanges(val pendingCount: Int? = null) : SyncVisualState
+    data class SyncError(val detail: String? = null) : SyncVisualState
+}
+
+/** Insignia compacta reutilizable para "Sincronizando", "Cambios pendientes" o "Error de sincronización". */
+@Composable
+fun SyncStatusBadge(state: SyncVisualState, modifier: Modifier = Modifier) {
+    val label = when (state) {
+        SyncVisualState.Syncing -> stringResource(R.string.sync_state_syncing)
+        is SyncVisualState.PendingChanges -> {
+            val base = stringResource(R.string.sync_state_pending)
+            if (state.pendingCount != null && state.pendingCount > 0) "$base (${state.pendingCount})" else base
+        }
+        is SyncVisualState.SyncError -> stringResource(R.string.sync_state_error)
+    }
+    val color: Color = when (state) {
+        SyncVisualState.Syncing -> DispensaludColors.Primary
+        is SyncVisualState.PendingChanges -> DispensaludColors.Warning
+        is SyncVisualState.SyncError -> DispensaludColors.Error
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when (state) {
+            SyncVisualState.Syncing -> CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = color,
+            )
+            is SyncVisualState.PendingChanges -> Icon(
+                Icons.Outlined.CloudUpload,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(16.dp),
+            )
+            is SyncVisualState.SyncError -> Icon(
+                Icons.Outlined.SyncProblem,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(text = label, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun SyncingBadge(modifier: Modifier = Modifier) {
+    SyncStatusBadge(SyncVisualState.Syncing, modifier)
+}
+
+@Composable
+fun PendingChangesBadge(pendingCount: Int? = null, modifier: Modifier = Modifier) {
+    SyncStatusBadge(SyncVisualState.PendingChanges(pendingCount), modifier)
+}
+
+@Composable
+fun SyncErrorBadge(detail: String? = null, modifier: Modifier = Modifier) {
+    SyncStatusBadge(SyncVisualState.SyncError(detail), modifier)
+}
+
+/**
+ * Tarjeta/aviso reutilizable de estado de sincronización con detalle y acción opcional de reintento.
+ * No se conecta a booleanos ficticios; se enlaza cuando el ViewModel exponga el contrato real.
+ */
+@Composable
+fun SyncStatusBanner(
+    state: SyncVisualState,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+) {
+    val (title, detail, color, icon) = when (state) {
+        SyncVisualState.Syncing -> SyncBannerSpec(
+            title = stringResource(R.string.sync_state_syncing),
+            detail = stringResource(R.string.sync_state_syncing_detail),
+            color = DispensaludColors.Primary,
+            icon = Icons.Outlined.Sync,
+        )
+        is SyncVisualState.PendingChanges -> SyncBannerSpec(
+            title = stringResource(R.string.sync_state_pending),
+            detail = stringResource(R.string.sync_state_pending_detail),
+            color = DispensaludColors.Warning,
+            icon = Icons.Outlined.CloudUpload,
+        )
+        is SyncVisualState.SyncError -> SyncBannerSpec(
+            title = stringResource(R.string.sync_state_error),
+            detail = state.detail?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sync_state_error_detail),
+            color = DispensaludColors.Error,
+            icon = Icons.Outlined.SyncProblem,
+        )
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(color.copy(alpha = 0.10f))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .semantics {
+                liveRegion = if (state is SyncVisualState.SyncError) LiveRegionMode.Assertive else LiveRegionMode.Polite
+            },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state is SyncVisualState.Syncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = color,
+                )
+            } else {
+                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = DispensaludColors.TextPrimary)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = DispensaludColors.TextSecondary)
+            }
+        }
+        if (state is SyncVisualState.SyncError && onRetry != null) {
+            SecondaryButton(
+                text = stringResource(R.string.action_retry),
+                onClick = onRetry,
+                icon = Icons.Outlined.Refresh,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private data class SyncBannerSpec(
+    val title: String,
+    val detail: String,
+    val color: Color,
+    val icon: ImageVector,
+)

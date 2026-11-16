@@ -20,28 +20,55 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
     val state by vm.uiState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(patientId) { vm.selectPatient(patientId) }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val currentPatient = (patients as? UiState.Success)?.data?.find { it.id == patientId }
+    val canAddTreatment = currentPatient != null || patients is UiState.Loading
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         item { ScreenHeading("Detalle del paciente", "Información y tratamientos locales.") }
         item {
-            PatientDirectory(patients, patientsVM::retry) { list ->
-                val patient = list.find { it.id == patientId }
-                if (patient == null) EmptyState("Paciente no disponible", "Vuelve a la lista de pacientes.")
-                else DsCard {
-                    PatientAvatar(patient.nombre, patient.foto, size = 64.dp)
-                    Text(patient.nombre, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
-                    Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
-                    Text("Contacto de emergencia", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                    Text(patient.contactoEmergencia)
-                    if (patient.notas.isNotBlank()) { Text("Notas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp)); Text(patient.notas) }
+            when (val currentPatients = patients) {
+                UiState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                is UiState.Error -> ErrorState(currentPatients.error, patientsVM::retry)
+                UiState.Empty -> EmptyState("Paciente no disponible", "Vuelve a la lista de pacientes.")
+                is UiState.Success -> {
+                    val patient = currentPatients.data.find { it.id == patientId }
+                    if (patient == null) EmptyState("Paciente no disponible", "Vuelve a la lista de pacientes.")
+                    else DsCard {
+                        PatientAvatar(patient.nombre, patient.foto, size = 64.dp)
+                        Text(patient.nombre, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
+                        Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
+                        Text("Contacto de emergencia", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                        Text(patient.contactoEmergencia)
+                        if (patient.notas.isNotBlank()) {
+                            Text("Notas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                            Text(patient.notas)
+                        }
+                        Text(
+                            "Edición de datos del paciente pendiente.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.TextSecondary,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
                 }
             }
         }
         item { SectionTitle("Tratamientos") }
-        item { PrimaryButton("Agregar tratamiento", onAdd, Modifier.fillMaxWidth(), Icons.Outlined.Add) }
+        item { PrimaryButton("Agregar tratamiento", onAdd, Modifier.fillMaxWidth(), Icons.Outlined.Add, enabled = canAddTreatment) }
         item { InfoBanner("Escaneo de recetas e IA pendientes. Puedes registrar el tratamiento manualmente.", Icons.Outlined.DocumentScanner) }
         when (val current = state) {
             UiState.Loading -> item { LoadingState() }
-            UiState.Empty -> item { EmptyState("Sin tratamientos", "Registra manualmente el primer tratamiento de este paciente.") }
+            UiState.Empty -> item {
+                EmptyState(
+                    title = "Sin tratamientos",
+                    message = "Registra manualmente el primer tratamiento de este paciente.",
+                    actionLabel = if (canAddTreatment) "Agregar tratamiento" else null,
+                    onAction = if (canAddTreatment) onAdd else null,
+                )
+            }
             is UiState.Error -> item { ErrorState(current.error, vm::retry) }
             is UiState.Success -> items(current.data, key = { it.id }) { treatment ->
                 DsCard {
