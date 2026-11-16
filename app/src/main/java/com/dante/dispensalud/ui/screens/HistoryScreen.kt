@@ -27,7 +27,7 @@ import com.dante.dispensalud.viewmodel.*
 import java.util.Locale
 
 @Composable
-fun HistoryScreen(vm: HistoryViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel) {
+fun HistoryScreen(vm: HistoryViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel, doseActions: DoseActionsViewModel? = null) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
     val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
@@ -118,7 +118,7 @@ fun HistoryScreen(vm: HistoryViewModel, patientsVM: PatientsViewModel, treatment
             UiState.Empty -> item {
                 EmptyState(
                     title = "Sin eventos para mostrar",
-                    message = "No hay dosis registradas que coincidan con estos filtros. Los tratamientos nuevos aún no generan eventos automáticamente.",
+                    message = "No hay dosis registradas que coincidan con estos filtros. En la cuenta se generan eventos futuros para los tratamientos activos.",
                     actionLabel = if (hasActiveFilters) "Limpiar filtros" else null,
                     onAction = if (hasActiveFilters) clearFilters else null,
                 )
@@ -132,11 +132,12 @@ fun HistoryScreen(vm: HistoryViewModel, patientsVM: PatientsViewModel, treatment
                         Text(adherence.porcentaje?.let { String.format(Locale.forLanguageTag("es-PE"), "%.0f%%", it) } ?: "Sin oportunidades vencidas", style = MaterialTheme.typography.headlineLarge, color = DispensaludColors.Primary)
                         Text("${adherence.dosisTomadas} tomadas de ${adherence.dosisVencidas} dosis cuyo horario ya llegó.")
                         Text("${adherence.omitidas} omitidas · ${adherence.pendientesVencidas} pendientes vencidas")
+                        adherence.porcentaje?.let { value -> LinearProgressIndicator(progress={ (value/100).toFloat().coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().padding(vertical=10.dp)) }
                         Text("Calculada por paciente y fechas; incluye tomas tardías. El filtro de estado solo cambia la lista. No es una evaluación clínica.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
                     }
                 }
                 if (treatments is UiState.Error) item { ErrorState((treatments as UiState.Error).error, treatmentsVM::retry) }
-                items(current.data.dosis, key = { it.id }) { DoseCard(it, treatmentMap[it.treatmentId], patientMap[it.patientId]?.nombre) }
+                items(current.data.dosis, key = { it.id }) { DoseCard(it, treatmentMap[it.treatmentId], patientMap[it.patientId]?.nombre, actions=doseActions) }
             }
         }
     }

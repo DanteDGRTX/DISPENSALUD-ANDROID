@@ -19,6 +19,7 @@ import java.time.Clock
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -76,7 +77,7 @@ class AccountWorkspaceTest {
         waitText("Empieza por un paciente")
         ui.onNodeWithText("Juan Pérez").assertDoesNotExist()
         ui.onNodeWithText("MODO DEMOSTRACIÓN").assertDoesNotExist()
-        ui.onNodeWithText("CUENTA · DATOS LOCALES").assertIsDisplayed()
+        ui.onNodeWithText("MI CUENTA").assertIsDisplayed()
         ui.onNodeWithText("Sincronizar demostración").assertDoesNotExist()
         val target = File("build/account-validation/account-home.png").apply { parentFile?.mkdirs() }
         lateinit var bitmap: android.graphics.Bitmap
@@ -132,7 +133,26 @@ class AccountWorkspaceTest {
         waitText("Dato que no debe aparecer")
         ui.runOnUiThread { user.value = auth.user(uidB) }
         ui.onNodeWithText("Dato que no debe aparecer").assertDoesNotExist()
-        ui.onNodeWithText("CUENTA · DATOS LOCALES").assertDoesNotExist()
+        ui.onNodeWithText("MI CUENTA").assertDoesNotExist()
+    }
+
+    @Test fun editPatientThroughNavigationPreservesTreatment() {
+        val a=open(uidA);add("Paciente para editar",a)
+        runBlocking(Dispatchers.IO) {
+            a.treatments.create(Fixtures.treatment.copy(patientId="same-id",activo=false))
+        }
+        content();show(a)
+        ui.onNodeWithText("Pacientes",useUnmergedTree=true).performClick();waitText("Paciente para editar")
+        ui.onNodeWithText("Paciente para editar").performClick();waitText("Editar paciente")
+        ui.onNodeWithText("Editar paciente").performScrollTo().performClick();waitText("Nombre completo *")
+        ui.onNodeWithText("Nombre completo *").performScrollTo().performTextClearance()
+        ui.onNodeWithText("Nombre completo *").performTextInput("Paciente editado")
+        ui.onNodeWithText("Guardar paciente").performScrollTo().performClick()
+        waitText("Paciente editado")
+        runBlocking(Dispatchers.IO) {
+            assertEquals("Paciente editado",(a.patients.observeAll().first() as com.dante.dispensalud.domain.AppResult.Success).data.single().nombre)
+            assertEquals("same-id",(a.treatments.observeAll().first() as com.dante.dispensalud.domain.AppResult.Success).data.single().patientId)
+        }
     }
 
 }

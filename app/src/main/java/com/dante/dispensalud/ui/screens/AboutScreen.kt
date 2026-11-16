@@ -33,7 +33,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Text("Proyecto académico para organizar pacientes, tratamientos y eventos de medicación.")
                     Spacer(Modifier.height(12.dp))
-                    Text("Cada cuenta conserva sus propios datos en este teléfono. La sincronización está pendiente.")
+                    Text("Cada cuenta conserva su base local y sincroniza con su espacio privado de Firestore mientras la app está abierta. El modo demostración se mantiene separado.")
                     Spacer(Modifier.height(12.dp))
                     Text("Sin dispositivo vinculado. Las imágenes del producto son de referencia; no indican conexión física ni dispensación.")
                 }

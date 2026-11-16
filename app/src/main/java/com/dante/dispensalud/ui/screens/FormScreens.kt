@@ -200,6 +200,21 @@ fun PatientFormScreen(
 }
 
 @Composable
+fun PatientEditorScreen(patientId: String, vm: PatientsViewModel, onSaved: () -> Unit) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    when(val current=state) {
+        UiState.Loading -> LoadingState()
+        is UiState.Error -> ErrorState(current.error,vm::retry)
+        UiState.Empty -> EmptyState("Paciente no disponible","Vuelve a la lista para consultar los pacientes de esta cuenta.")
+        is UiState.Success -> {
+            val original=current.data.find { it.id == patientId }
+            if(original==null) EmptyState("Paciente no disponible","Vuelve a la lista de pacientes.")
+            else key(original.id) { PatientFormScreen(vm,onSaved,original,onUpdate=vm::updatePatient) }
+        }
+    }
+}
+
+@Composable
 fun TreatmentEditorScreen(patientId: String, treatmentId: String?, vm: TreatmentViewModel, onSaved: () -> Unit) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(patientId) { vm.selectPatient(patientId) }
@@ -276,7 +291,7 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
             Text("Tratamiento activo", modifier = Modifier.weight(1f).padding(top = 12.dp))
             Switch(active, { active = it }, enabled = !busy)
         }
-        InfoBanner("Este registro conserva el historial existente. La generación automática de dosis y la conexión al dispensador están pendientes.", Icons.Outlined.Info)
+        InfoBanner("En una cuenta verificada se programan los próximos 7 días. Cambiar horarios conserva el historial y los registros manuales. Sin dispositivo vinculado; no se dispensa medicación.", Icons.Outlined.Info)
         FormError(error)
         if (operation is UiState.Error) OperationErrorText((operation as UiState.Error).error)
         PrimaryButton("Guardar tratamiento", {

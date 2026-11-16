@@ -24,6 +24,7 @@ internal fun AccountWorkspace(
     signingOut: Boolean,
     onSignOut: () -> Unit,
     accountContent: @Composable () -> Unit,
+    syncContent: @Composable () -> Unit = {},
 ) {
     val ready = state as? AccountWorkspaceState.Ready
     if (ready != null && ready.session.uid == user.uid && ready.session.isActive) {
@@ -33,7 +34,7 @@ internal fun AccountWorkspace(
             DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
                 PatientWorkspace(demoMode = false, onExit = onSignOut, factory = ready.factory,
-                    exitEnabled = !signingOut, accountContent = accountContent)
+                    exitEnabled = !signingOut, accountContent = accountContent, syncContent = syncContent)
             }
         }
     } else {

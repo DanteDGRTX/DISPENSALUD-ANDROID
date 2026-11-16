@@ -62,7 +62,7 @@ fun DispensaludApp(application: DispensaludApplication) {
             val state by workspace.state.collectAsStateWithLifecycle()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { auth.refreshSession() }
             AccountWorkspace(current.user, state, workspace::retry, operation.loading,
-                onSignOut = { workspace.revoke(); auth.signOut() }, accountContent = authContent)
+                onSignOut = { workspace.revoke(); auth.signOut() }, accountContent = authContent, syncContent = { AccountSyncPanel(workspace) })
         }
         current == AuthSession.SignedOut && demo -> PatientWorkspace(demoMode = true,
             onExit = { demo = false }, welcome = { onEnter -> WelcomeScreen(application, { demo = false }, onEnter) })
@@ -79,6 +79,7 @@ internal fun PatientWorkspace(
     exitEnabled: Boolean = true,
     accountContent: @Composable () -> Unit = {},
     welcome: @Composable (onEnter: () -> Unit) -> Unit = {},
+    syncContent: @Composable () -> Unit = {},
 ) {
     require(demoMode || factory != null) { "La cuenta requiere repositorios propios" }
     val nav = rememberNavController()
@@ -90,10 +91,10 @@ internal fun PatientWorkspace(
     if (showAbout) AboutDialog { showAbout = false }
     Scaffold(
         containerColor = DispensaludColors.Background,
-        topBar = {
+        topBar = { Column {
             if (route != "welcome") TopAppBar(
                 title = {
-                    BrandTopTitle(if (demoMode) "MODO DEMOSTRACIÓN" else "CUENTA · DATOS LOCALES")
+                    BrandTopTitle(if (demoMode) "MODO DEMOSTRACIÓN" else "MI CUENTA")
                 },
                 navigationIcon = {
                     if (!main) IconButton(
@@ -117,7 +118,8 @@ internal fun PatientWorkspace(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DispensaludColors.Background),
                 expandedHeight = 64.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.8f),
             )
-        },
+            if (!demoMode) syncContent()
+        } },
         bottomBar = {
             if (main) DispensaludBottomBar(entry?.destination, onNavigate = nav::navigateToMainTab)
         },
@@ -132,7 +134,7 @@ internal fun PatientWorkspace(
                 DashboardScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory),
                     onPatients = { nav.navigate("patients") },
                     onTreatments = { nav.navigate("patient/$it") },
-                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode)
+                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode, doseActions = workspaceViewModel(factory))
             }
             composable("patients") {
                 PatientsScreen(workspaceViewModel(factory),
@@ -146,7 +148,11 @@ internal fun PatientWorkspace(
                 val patientId = requireNotNull(it.arguments?.getString("patientId"))
                 TreatmentsScreen(patientId, workspaceViewModel(factory), workspaceViewModel(factory),
                     onAdd = { nav.navigate("patient/$patientId/treatment/new") },
-                    onEdit = { id -> nav.navigate("patient/$patientId/treatment/$id/edit") })
+                    onEdit = { id -> nav.navigate("patient/$patientId/treatment/$id/edit") },
+                    onEditPatient = { nav.navigate("patient/$patientId/edit") })
+            }
+            composable("patient/{patientId}/edit") {
+                PatientEditorScreen(requireNotNull(it.arguments?.getString("patientId")), workspaceViewModel(factory)) { nav.popBackStack() }
             }
             composable("patient/{patientId}/treatment/new") {
                 TreatmentEditorScreen(requireNotNull(it.arguments?.getString("patientId")), null, workspaceViewModel(factory)) { nav.popBackStack() }
@@ -155,7 +161,7 @@ internal fun PatientWorkspace(
                 TreatmentEditorScreen(requireNotNull(it.arguments?.getString("patientId")),
                     requireNotNull(it.arguments?.getString("treatmentId")), workspaceViewModel(factory)) { nav.popBackStack() }
             }
-            composable("history") { HistoryScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory)) }
+            composable("history") { HistoryScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory), doseActions = workspaceViewModel(factory)) }
             composable("alerts") { AlertsScreen(workspaceViewModel(factory), workspaceViewModel(factory)) }
             if (!demoMode) composable("account") { accountContent() }
         }

@@ -16,7 +16,7 @@ import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.*
 
 @Composable
-fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: PatientsViewModel, onAdd: () -> Unit, onEdit: (String) -> Unit) {
+fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: PatientsViewModel, onAdd: () -> Unit, onEdit: (String) -> Unit, onEditPatient: (() -> Unit)? = null) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(patientId) { vm.selectPatient(patientId) }
@@ -27,7 +27,7 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item { ScreenHeading("Detalle del paciente", "Información y tratamientos locales.") }
+        item { ScreenHeading("Detalle del paciente", "Información y tratamientos del paciente.") }
         item {
             when (val currentPatients = patients) {
                 UiState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -46,12 +46,8 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
                             Text("Notas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
                             Text(patient.notas)
                         }
-                        Text(
-                            "Edición de datos del paciente pendiente.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DispensaludColors.TextSecondary,
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
+                        if (onEditPatient != null) SecondaryButton("Editar paciente", onEditPatient,
+                            Modifier.fillMaxWidth().padding(top=12.dp), Icons.Outlined.Edit)
                     }
                 }
             }

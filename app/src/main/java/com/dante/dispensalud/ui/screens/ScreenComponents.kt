@@ -14,6 +14,7 @@ import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.UiState
+import com.dante.dispensalud.viewmodel.DoseActionsViewModel
 import java.time.Instant
 import kotlinx.coroutines.delay
 
@@ -61,8 +62,11 @@ internal fun rememberNow(): Instant {
 }
 
 @Composable
-internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: String? = null) {
-    val visual = dose.visual(rememberNow())
+internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: String? = null, actions: DoseActionsViewModel? = null) {
+    val now = rememberNow()
+    val visual = dose.visual(now)
+    var recording by remember(dose.id) { mutableStateOf<Boolean?>(null) }
+    if(recording != null && actions != null) ManualDoseDialog(dose,requireNotNull(recording),actions) { recording=null }
     DsCard {
         Text(treatment?.medicamento ?: "Tratamiento registrado", style = MaterialTheme.typography.titleMedium)
         if (patientName != null) Text(patientName, color = DispensaludColors.TextSecondary)
@@ -72,6 +76,11 @@ internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: Strin
         dose.fechaHoraReal?.let { Text("Toma registrada: ${Formats.dateTime(it)}", style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(8.dp))
         StatusBadge(stringResource(visual.label), visual.color, visual.icon)
+        if(dose.recordSource == DoseRecordSource.MANUAL) Text("Registro manual",style=MaterialTheme.typography.bodySmall)
+        if(actions != null && dose.estado == DoseStatus.PENDING && !dose.fechaHoraProgramada.isAfter(now)) {
+            SecondaryButton("Registrar toma",{recording=false},Modifier.fillMaxWidth().padding(top=8.dp))
+            TextButton(onClick={recording=true},modifier=Modifier.fillMaxWidth()) { Text("Registrar omisión") }
+        }
     }
 }
 

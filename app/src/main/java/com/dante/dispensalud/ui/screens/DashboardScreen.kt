@@ -16,10 +16,11 @@ import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.*
+import com.dante.dispensalud.domain.model.DoseStatus
 
 @Composable
 fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel,
-    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true) {
+    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true, doseActions: DoseActionsViewModel? = null) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
@@ -43,7 +44,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
         }
         item {
             if (demoMode) InfoBanner("Datos locales de ejemplo · dispositivo de demostración", Icons.Outlined.Science)
-            else InfoBanner("Datos de tu cuenta guardados solo en este teléfono. Sincronización pendiente.", Icons.Outlined.PhoneAndroid)
+
         }
         when (val current = state) {
             UiState.Loading -> item { LoadingState() }
@@ -69,7 +70,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 item {
                     SectionTitle("Próxima dosis")
                     val next = data.proximaDosis
-                    if (next == null) DsCard { Text("No hay dosis futuras registradas."); Text("Los tratamientos nuevos aún no generan eventos de dosis.", color = DispensaludColors.TextSecondary) }
+                    if (next == null) DsCard { Text("No hay dosis futuras registradas."); Text(if(demoMode) "Los datos de ejemplo permanecen separados de tu cuenta." else "Comprueba las fechas y horarios de tus tratamientos activos.", color = DispensaludColors.TextSecondary) }
                     else DoseCard(next, treatmentMap[next.treatmentId])
                 }
                 item {
@@ -111,8 +112,19 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 if (demoMode && operation is UiState.Success) item { Text("Sincronización de demostración guardada.", color = DispensaludColors.Success) }
                 if (treatments is UiState.Error) item { ErrorState((treatments as UiState.Error).error, treatmentsVM::retry) }
                 item { SectionTitle("Dosis de hoy") }
+                item {
+                    val now=rememberNow()
+                    val taken=data.dosisDelDia.count { !it.fechaHoraProgramada.isAfter(now) && it.estado in listOf(DoseStatus.TAKEN,DoseStatus.LATE) }
+                    val due=data.dosisDebidasDelDia
+                    DsCard {
+                        Text("Progreso registrado hoy",style=MaterialTheme.typography.titleMedium)
+                        Text("$taken tomas de $due dosis cuyo horario ya llegó")
+                        if(due > 0) LinearProgressIndicator(progress={ (taken.toFloat()/due).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().padding(vertical=8.dp))
+                        Text("Las dosis futuras no cuentan como incumplidas. Las pendientes vencidas esperan confirmación.",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (data.dosisDelDia.isEmpty()) item { DsCard { Text("No hay eventos registrados para hoy.") } }
-                items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId]) }
+                items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId], actions=doseActions) }
                 item { SectionTitle("Alertas recientes", trailing = { TextButton(onClick = onAlerts) { Text("Ver todas") } }) }
                 if (data.alertasRecientes.isEmpty()) item { DsCard { Text("Sin alertas registradas.") } }
                 items(data.alertasRecientes, key = { "alert-${it.id}" }) { AlertCard(it) }

@@ -119,7 +119,7 @@ fun AuthScreen(
                                 if (session.user.name.isNotBlank()) Text(session.user.name, style = MaterialTheme.typography.titleLarge)
                                 Text(session.user.email, color = DispensaludColors.TextSecondary, modifier = Modifier.fillMaxWidth())
                                 Spacer(Modifier.height(16.dp))
-                                Text("Tus pacientes y tratamientos se guardan por separado en este teléfono. La sincronización con otros dispositivos está pendiente.")
+                                Text("Tus datos se guardan por cuenta. Consulta el estado real de Firestore en la cabecera; los cambios sin conexión se conservan hasta poder sincronizarlos.")
                                 Spacer(Modifier.height(12.dp))
                                 Text("Los datos de demostración permanecen separados de tu cuenta.")
                             }

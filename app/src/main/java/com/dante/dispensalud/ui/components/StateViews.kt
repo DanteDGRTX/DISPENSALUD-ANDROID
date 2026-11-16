@@ -247,6 +247,9 @@ fun OperationErrorText(error: AppError, modifier: Modifier = Modifier) {
 @Immutable
 sealed interface SyncVisualState {
     data object Syncing : SyncVisualState
+    data object Synced : SyncVisualState
+    data object Paused : SyncVisualState
+    data class Conflicts(val count: Int) : SyncVisualState
     data class PendingChanges(val pendingCount: Int? = null) : SyncVisualState
     data class SyncError(val detail: String? = null) : SyncVisualState
 }
@@ -255,6 +258,9 @@ sealed interface SyncVisualState {
 @Composable
 fun SyncStatusBadge(state: SyncVisualState, modifier: Modifier = Modifier) {
     val label = when (state) {
+        SyncVisualState.Synced -> "Sincronizado"
+        SyncVisualState.Paused -> "Sincronización en pausa"
+        is SyncVisualState.Conflicts -> "Conflictos (${state.count})"
         SyncVisualState.Syncing -> stringResource(R.string.sync_state_syncing)
         is SyncVisualState.PendingChanges -> {
             val base = stringResource(R.string.sync_state_pending)
@@ -263,6 +269,9 @@ fun SyncStatusBadge(state: SyncVisualState, modifier: Modifier = Modifier) {
         is SyncVisualState.SyncError -> stringResource(R.string.sync_state_error)
     }
     val color: Color = when (state) {
+        SyncVisualState.Synced -> DispensaludColors.Success
+        SyncVisualState.Paused -> DispensaludColors.TextSecondary
+        is SyncVisualState.Conflicts -> DispensaludColors.Warning
         SyncVisualState.Syncing -> DispensaludColors.Primary
         is SyncVisualState.PendingChanges -> DispensaludColors.Warning
         is SyncVisualState.SyncError -> DispensaludColors.Error
@@ -278,6 +287,8 @@ fun SyncStatusBadge(state: SyncVisualState, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         when (state) {
+            SyncVisualState.Synced, SyncVisualState.Paused, is SyncVisualState.Conflicts -> Icon(
+                Icons.Outlined.Sync, null, tint=color, modifier=Modifier.size(16.dp))
             SyncVisualState.Syncing -> CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
@@ -326,6 +337,9 @@ fun SyncStatusBanner(
     onRetry: (() -> Unit)? = null,
 ) {
     val (title, detail, color, icon) = when (state) {
+        SyncVisualState.Synced -> SyncBannerSpec("Sincronizado", "Cambios confirmados por Firestore. Se comprueban novedades con la app abierta.", DispensaludColors.Success, Icons.Outlined.Sync)
+        SyncVisualState.Paused -> SyncBannerSpec("Sincronización en pausa", "Aún no se ha confirmado una sincronización de esta sesión. Se reanuda con la app abierta.", DispensaludColors.TextSecondary, Icons.Outlined.Sync)
+        is SyncVisualState.Conflicts -> SyncBannerSpec("${state.count} conflictos por revisar", "Hay versiones distintas. Revisa los valores antes de elegir cuál conservar.", DispensaludColors.Warning, Icons.Outlined.SyncProblem)
         SyncVisualState.Syncing -> SyncBannerSpec(
             title = stringResource(R.string.sync_state_syncing),
             detail = stringResource(R.string.sync_state_syncing_detail),
@@ -375,7 +389,7 @@ fun SyncStatusBanner(
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = DispensaludColors.TextSecondary)
             }
         }
-        if (state is SyncVisualState.SyncError && onRetry != null) {
+        if (state !is SyncVisualState.Syncing && onRetry != null) {
             SecondaryButton(
                 text = stringResource(R.string.action_retry),
                 onClick = onRetry,
