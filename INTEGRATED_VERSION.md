@@ -1,5 +1,12 @@
 # Primera versión integrada sin hardware · 16 noviembre 2026
 
+> Actualización al guardar `prototipo-funcional-v1`: el usuario confirmó que las
+> pruebas manuales entre dispositivos y cuentas terminaron correctamente. Los
+> rechazos y pendientes descritos abajo documentan el momento de la entrega
+> inicial; no describen un fallo actual verificado. Esta publicación conserva
+> esa evidencia, no repite las pruebas manuales ni modifica las reglas desplegadas.
+> El [README](README.md) recoge el alcance y la validación vigentes.
+
 ## Integración y alcance
 
 Trabajo en `D:\dispensalud-codex`, rama `feature/codex-data`. Ambas ramas estaban

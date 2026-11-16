@@ -20,3 +20,26 @@ node_modules/
 local.properties
 # Configuración local de Firebase; descargar el archivo del proyecto al preparar otro equipo.
 /app/google-services*.json
+
+# Artefactos y datos privados locales; nunca forman parte de una etiqueta Git.
+**/build/
+*.apk
+*.aab
+*.apks
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+google-services*.json
+*service-account*.json
+*service_account*.json
+*firebase-adminsdk*.json
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pfx
+*.key
+.env
+.env.*

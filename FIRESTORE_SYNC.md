@@ -1,5 +1,11 @@
 # Sincronización por cuenta: contrato y publicación
 
+> Versión funcional guardada: el usuario confirmó posteriormente las pruebas
+> manuales correctas entre dispositivos y cuentas. Las menciones de reglas
+> pendientes de este documento corresponden a las entregas originales. No se
+> cambian reglas desplegadas durante la publicación en GitHub; para configurar
+> otro entorno se sigue la sección de configuración del [README](README.md).
+
 > Actualización del 16 de noviembre de 2026: se comprobó acceso, lectura,
 > escritura, recuperación offline y persistencia contra Firestore real en Pixel
 > con la cuenta del usuario. Ver [REAL_FIREBASE_DIAGNOSTIC.md](REAL_FIREBASE_DIAGNOSTIC.md).
