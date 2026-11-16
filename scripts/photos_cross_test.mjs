@@ -27,7 +27,7 @@ try{
   command(['install','-r',resolve(android,'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')]);
   server=spawn(resolve(web,'.venv/Scripts/python.exe'),['manage.py','runserver','127.0.0.1:8004','--noreload'],{cwd:web,windowsHide:true,stdio:'ignore',env:{...process.env,DJANGO_DEBUG:'1',DISPENSALUD_FIREBASE_EMULATORS:'1',DJANGO_DATA_DIR:resolve(web,'build/photos-android-state')}});
   let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/salud/')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready);
-  instrumentation=spawn(adb,['-s',device,'shell','am','instrument','-w','-e','class','com.dante.dispensalud.PrivatePhotoCrossClientTest',pkg+'.test/androidx.test.runner.AndroidJUnitRunner'],{windowsHide:true});
+  instrumentation=spawn(adb,['-s',device,'shell','am','instrument','-w','-e','class','com.dante.dispensalud.PrivatePhotoCrossClientTest#actualAndroidAndWebShareBothPhotoSubjects',pkg+'.test/androidx.test.runner.AndroidJUnitRunner'],{windowsHide:true});
   instrumentation.stdout.on('data',chunk=>logs+=chunk);instrumentation.stderr.on('data',chunk=>logs+=chunk);
   let finished=false;const done=new Promise(r=>instrumentation.on('exit',code=>{finished=true;r(code);}));
   let state;
@@ -53,7 +53,12 @@ try{
   assert.notEqual(photo.photoId,state.photoId);assert.notEqual(profile.photoId,state.profileId);
   const ack=resolve(output,'ack.json');await writeFile(ack,JSON.stringify({photoId:photo.photoId,profileId:profile.photoId}));command(['push',ack,'/data/local/tmp/photos-cross-ack.json']);command(['shell','run-as',pkg,'cp','/data/local/tmp/photos-cross-ack.json','cache/photos-cross-ack.json']);
   const code=await done;await writeFile(resolve(output,'instrumentation.log'),logs);assert.equal(code,0,logs);assert(logs.includes('OK (1 test)'),logs);
-  const completed=JSON.parse(command(['shell','run-as',pkg,'cat','cache/photos-cross-state.json']).stdout);assert.equal(completed.phase,'complete');
+  command(['shell','am','force-stop',pkg]);
+  command(['install','-r',resolve(android,'app/build/outputs/apk/debug/app-debug.apk')]);
+  const afterUpdate=command(['shell','am','instrument','-w','-e','class','com.dante.dispensalud.PrivatePhotoCrossClientTest#afterPackageUpdateRetainsPhotoAndLegacy',pkg+'.test/androidx.test.runner.AndroidJUnitRunner']);
+  assert(afterUpdate.stdout.includes('OK (1 test)'),afterUpdate.stdout);
+  await writeFile(resolve(output,'after-update.log'),afterUpdate.stdout);
+  const completed=JSON.parse(command(['shell','run-as',pkg,'cat','cache/photos-cross-state.json']).stdout);assert.equal(completed.phase,'complete');assert(completed.applicationRestartAndUpdatePreservedPhoto);
   await page.goto(base+'/pacientes/');await expect(page.locator(`[data-photo-subject="patient:${state.patientId}"]`)).toBeVisible();await expect(page.locator(`[data-photo-subject="patient:${state.patientId}"] img`)).toHaveCount(0);
   const report={...completed,realAndroidEmulator:true,realBrowser:true,localFirebaseEmulatorsOnly:true,apkInstallPreservedPrivateFixture:true,realAwsOrProductionFirebase:false};await writeFile(resolve(output,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
   await deleteApp(fixtureApp);

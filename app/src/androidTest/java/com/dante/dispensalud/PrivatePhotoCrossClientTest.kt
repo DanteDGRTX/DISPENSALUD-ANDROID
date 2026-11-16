@@ -96,10 +96,36 @@ class PrivatePhotoCrossClientTest {
             assertEquals("deleted",repository.delete("patient:$patient",patientWeb.metadata.etag).state)
             assertEquals("deleted",repository.delete("profile",profileWeb.metadata.etag).state)
             assertTrue(local.exists())
+            val persistent=repository.upload("profile",uri,repository.load("profile",true).metadata.etag,UUID.randomUUID().toString())
+            assertNotNull(repository.load("profile",true).bytes)
             sessions.session.value=AuthSession.SignedOut
             try{repository.load("patient:$patient");fail("closed account")}
             catch(_:PhotoFailure){}
-            state.writeText(JSONObject().put("phase","complete").put("bidirectionalPatient",true).put("bidirectionalProfile",true).put("localPreserved",local.exists()).put("cacheIsolated",true).put("reopened",true).toString())
+            state.writeText(JSONObject().put("phase","complete").put("email",email).put("persistentPhotoId",persistent.photoId).put("bidirectionalPatient",true).put("bidirectionalProfile",true).put("localPreserved",local.exists()).put("cacheIsolated",true).put("reopened",true).toString())
         }finally{scope.cancel();app.delete();otherApp.delete()}
+    }
+
+    @Test fun afterPackageUpdateRetainsPhotoAndLegacy()=runBlocking {
+        val context=ApplicationProvider.getApplicationContext<android.content.Context>()
+        val state=File(context.cacheDir,"photos-cross-state.json")
+        val previous=JSONObject(state.readText())
+        val options=FirebaseOptions.Builder().setProjectId("demo-dispensalud-web").setApiKey("demo-key").setApplicationId("1:123456789:android:abcdef123456").build()
+        val app=FirebaseApp.initializeApp(context,options,"photos-restart-"+UUID.randomUUID())
+        val auth=FirebaseAuth.getInstance(app);auth.useEmulator("127.0.0.1",9098)
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        try {
+            val user=requireNotNull(auth.signInWithEmailAndPassword(previous.getString("email"),"Fictitious-photos-2026").await().user)
+            user.reload().await();user.getIdToken(true).await()
+            val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+            val sessions=Sessions(AuthUser(user.uid,"FICTICIO",previous.getString("email"),true))
+            // No photo server connection: require persisted metadata AND bytes after install -r.
+            val offline=PrivatePhotoRepository(context,sessions,auth,client,scope,PhotoHttp("http://127.0.0.1:1",client,true))
+            val photo=offline.load("profile",true)
+            assertEquals(previous.getString("persistentPhotoId"),photo.metadata.photoId)
+            assertNotNull(photo.bytes)
+            assertTrue(File(context.cacheDir,"legacy-photo-fiction.png").exists())
+            previous.put("applicationRestartAndUpdatePreservedPhoto",true).put("offlinePrivateCacheAfterUpdate",true)
+            state.writeText(previous.toString())
+        }finally{scope.cancel();app.delete()}
     }
 }

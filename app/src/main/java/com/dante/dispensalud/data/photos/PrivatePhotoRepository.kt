@@ -60,7 +60,7 @@ class PrivatePhotoRepository @Inject constructor(
     private fun hash(value: String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun key(uid: String,subject: String)=hash(uid)+"_"+hash(subject)
     private fun file(uid: String,id: String): File {require(id.matches(Regex("[a-f0-9]{32}")));val directory=File(context.cacheDir,"private-photos/"+hash(uid));directory.mkdirs();return File(directory,"$id.jpg")}
-    private fun persist(uid: String,photo: SharedPhoto){preferences.edit().putString(key(uid,photo.subject),photo.json().toString()).apply()}
+    private fun persist(uid: String,photo: SharedPhoto){if(!preferences.edit().putString(key(uid,photo.subject),photo.json().toString()).commit())throw PhotoFailure("No se pudo conservar la referencia en la caché privada.")}
     private fun cached(uid: String,subject: String)=preferences.getString(key(uid,subject),null)?.let {runCatching {SharedPhoto.parse(JSONObject(it))}.getOrNull()}
     suspend fun load(subject: String,force: Boolean=false): PhotoSnapshot = withContext(Dispatchers.IO) {
         val uid=account();path(subject)

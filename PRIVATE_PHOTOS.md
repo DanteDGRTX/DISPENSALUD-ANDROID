@@ -72,6 +72,9 @@ servicio ni secretos backend en el APK. La key Firebase del cliente ya era públ
   cargas. Reabrir el repositorio conserva la referencia. Eliminación conserva
   el PNG local original y hace que web vuelva a iniciales.
 - Se reinstaló el APK con install -r y se conservó un marcador privado ficticio.
+  Una segunda prueba instrumentada, tras parar y reinstalar el APK con una foto
+  compartida ya confirmada, lee esa foto desde metadatos y bytes privados SIN
+  conexión al servidor de fotos; también conserva el PNG local antiguo.
   VersionCode 2; el esquema Room no cambia. No se desinstaló ni borró una cuenta
   real; el emulador se inició en modo read-only, sin tocar dispositivos físicos.
 - Web: 44 pruebas Django, 10 de contrato JS, cuatro recorridos de regresión y el
