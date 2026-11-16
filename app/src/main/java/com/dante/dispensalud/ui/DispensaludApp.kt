@@ -41,15 +41,23 @@ fun DispensaludApp(application: DispensaludApplication) {
     val workspace: AccountWorkspaceViewModel = hiltViewModel()
     val session by auth.session.collectAsStateWithLifecycle()
     val operation by auth.operation.collectAsStateWithLifecycle()
+    val profile by auth.profile.collectAsStateWithLifecycle()
     var demo by rememberSaveable { mutableStateOf(false) }
+    val activeUid = when (val current = session) {
+        is AuthSession.Verified -> current.user.uid
+        is AuthSession.PendingVerification -> current.user.uid
+        else -> null
+    }
     val authContent: @Composable () -> Unit = {
         AuthScreen(session, operation, auth::signIn, auth::register, auth::resetPassword,
             auth::resendVerification, auth::refreshSession, auth::signOut, auth::clearMessage,
-            onDemo = { auth.clearMessage(); demo = true })
+            onDemo = { auth.clearMessage(); demo = true },
+            selectedProfile = profile.profile.takeIf { profile.uid == activeUid }, onProfileSelected = auth::selectProfile)
     }
     val current = session
     when {
         current is AuthSession.Verified -> {
+            if (profile.uid == current.user.uid && profile.profile == null) ProfileChoiceDialog(auth::selectProfile)
             val state by workspace.state.collectAsStateWithLifecycle()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { auth.refreshSession() }
             AccountWorkspace(current.user, state, workspace::retry, operation.loading,

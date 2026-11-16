@@ -22,7 +22,8 @@
       779,
       896
     ],
-    "output_bytes": 605202
+    "output_bytes": 605202,
+    "presentation": "Producto original"
   },
   "brand_tecsup": {
     "original_name": "TECSUO_LOGO-removebg-preview.png",
@@ -47,7 +48,8 @@
       707,
       213
     ],
-    "output_bytes": 55406
+    "output_bytes": 44342,
+    "presentation": "Transparencia exterior; variante nocturna sin placa"
   },
   "brand_dispensalud": {
     "original_name": "LOGO DISOENSALID.png",
@@ -72,6 +74,7 @@
       281,
       246
     ],
-    "output_bytes": 8722
+    "output_bytes": 9208,
+    "presentation": "Transparencia exterior; variante nocturna sin placa"
   }
 }

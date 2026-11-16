@@ -18,9 +18,10 @@ class AuthViewModelTest {
     @get:Rule val main = MainDispatcherRule()
     private val store = ViewModelStore()
     private val repository = TestAuthRepository()
+    private val profiles = TestProfiles()
     private fun vm() = ViewModelProvider(store, object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = AuthViewModel(repository) as T
+        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = AuthViewModel(repository, profiles) as T
     })[AuthViewModel::class.java]
     @After fun clear() { store.clear() }
 
@@ -92,6 +93,40 @@ class AuthViewModelTest {
         vm.clearMessage()
         assertNull(vm.operation.value.message)
     }
+
+    @Test fun profileIsLocalAndIsolated() = runTest {
+        profiles.values["uid-A"] = PresentationProfile.CUIDADOR
+        val vm = vm(); runCurrent()
+        repository.session.value = AuthSession.Verified(AuthUser("uid-A", "A", "a@example.test", true))
+        runCurrent()
+        assertEquals(PresentationProfile.CUIDADOR, vm.profile.value.profile)
+        vm.selectProfile(PresentationProfile.USUARIO)
+        assertEquals(PresentationProfile.USUARIO, profiles.values["uid-A"])
+        repository.session.value = AuthSession.Verified(AuthUser("uid-B", "B", "b@example.test", true))
+        runCurrent()
+        assertEquals("uid-B", vm.profile.value.uid)
+        assertNull(vm.profile.value.profile)
+        assertEquals(0, repository.calls)
+        vm.signOut(); runCurrent()
+        assertNull(vm.profile.value.uid)
+        assertEquals(PresentationProfile.USUARIO, profiles.values["uid-A"])
+    }
+
+    @Test fun draftBindsOnlyAfterAuthentication() = runTest {
+        val vm = vm(); runCurrent()
+        vm.selectProfile(PresentationProfile.CUIDADOR)
+        assertTrue(profiles.values.isEmpty())
+        repository.session.value = AuthSession.PendingVerification(AuthUser("uid-real", "", "local@example.test", false))
+        runCurrent()
+        assertEquals(PresentationProfile.CUIDADOR, profiles.values["uid-real"])
+        assertEquals(AuthSession.PendingVerification(AuthUser("uid-real", "", "local@example.test", false)), vm.session.value)
+    }
+}
+
+private class TestProfiles : ProfilePreferences {
+    val values = mutableMapOf<String, PresentationProfile>()
+    override fun read(uid: String) = values[uid]
+    override fun save(uid: String, profile: PresentationProfile) { values[uid] = profile }
 }
 
 private class TestAuthRepository : AuthRepository {

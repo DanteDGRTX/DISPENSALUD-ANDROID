@@ -3,6 +3,8 @@ package com.dante.dispensalud.di
 import com.dante.dispensalud.data.auth.AuthClient
 import com.dante.dispensalud.data.auth.FirebaseAuthClient
 import com.dante.dispensalud.data.auth.FirebaseAuthRepository
+import com.dante.dispensalud.data.auth.LocalProfilePreferences
+import com.dante.dispensalud.domain.auth.ProfilePreferences
 import com.dante.dispensalud.domain.auth.AuthRepository
 import com.google.firebase.auth.FirebaseAuth
 import dagger.Binds
@@ -25,6 +27,7 @@ annotation class AuthScope
 abstract class AuthModule {
     @Binds @Singleton abstract fun repository(implementation: FirebaseAuthRepository): AuthRepository
     @Binds @Singleton abstract fun client(implementation: FirebaseAuthClient): AuthClient
+    @Binds @Singleton abstract fun profiles(implementation: LocalProfilePreferences): ProfilePreferences
 
     companion object {
         @Provides @Singleton fun firebaseAuth(): FirebaseAuth = FirebaseAuth.getInstance().apply { setLanguageCode("es") }

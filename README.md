@@ -75,6 +75,11 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 ## Validación del prototipo
 
+Presentación y perfiles actualizados: **105 pruebas unitarias**, **9 instrumentadas**
+y compilación debug correctas. Se repiten las tres pruebas visuales afectadas,
+también a 320 dp con fuente al 200 %. El APK quedó instalado y abierto en Small_Phone
+sin borrar sus datos. Ver [PRESENTATION_PROFILES.md](design/PRESENTATION_PROFILES.md).
+
 Etapa de aislamiento local validada el 15 de noviembre de 2026: **99 pruebas
 unitarias**, **6 instrumentadas** en un emulador separado y APK debug compilado.
 La versión actualizada quedó abierta en Small_Phone mediante instalación sin borrado.
@@ -102,6 +107,7 @@ Crear o editar un tratamiento conserva los eventos históricos y no genera nueva
 
 ## Documentación
 
+- [Presentación y selector Usuario / Cuidador](design/PRESENTATION_PROFILES.md)
 - [Logos y PillBox Pro originales: recursos locales y pantallas](design/BRAND_ASSETS.md)
 - [Datos locales separados por cuenta, sin sincronización](LOCAL_ACCOUNTS.md)
 - [Firebase Auth: configuración, pruebas y recorrido en celular](FIREBASE_AUTH.md)

@@ -10,6 +10,12 @@ No se corrigió su ortografía ni se renombró o sobrescribió ningún original.
 | `TECSUO_LOGO-removebg-preview.png` | 727×343, RGBA, alfa 0–255, margen vertical y puntos casi invisibles fuera del logo | `brand_tecsup.webp`, 707×213, 55 406 bytes |
 | `LOGO DISOENSALID.png` | 281×246, completamente opaco, fondo azul de marca y símbolo blanco | `brand_dispensalud.webp`, 281×246, 8 722 bytes |
 
+**Actualización de presentación:** la entrega posterior sustituye las placas por
+transparencia real y la composición horizontal de acceso por lema y producto
+centrados. Véase [PRESENTATION_PROFILES.md](PRESENTATION_PROFILES.md) para los
+recursos vigentes, los dos perfiles y su compatibilidad. Los tamaños de archivo
+y decisiones visuales de abajo documentan la primera integración.
+
 Las copias están en `app/src/main/res/drawable-nodpi/`. Los nombres de recursos
 son minúsculos y no contienen espacios ni tildes. El APK incluye todas las imágenes;
 no se utiliza el directorio original ni una URL para renderizarlas.

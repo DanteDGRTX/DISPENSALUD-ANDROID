@@ -53,8 +53,8 @@ class BrandLayoutTest {
         show(AuthSession.SignedOut)
         ui.onNodeWithContentDescription("PillBox Pro blanco con carrusel azul, imagen de referencia").assertIsDisplayed()
         ui.onNodeWithContentDescription("TECSUP, Pasión por la Tecnología").assertIsDisplayed()
-        ui.onNodeWithText("Correo electrónico").assertIsDisplayed()
         capture("login-320")
+        ui.onNodeWithText("Correo electrónico").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Contraseña").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Ingresar").performScrollTo().assertIsDisplayed()
     }

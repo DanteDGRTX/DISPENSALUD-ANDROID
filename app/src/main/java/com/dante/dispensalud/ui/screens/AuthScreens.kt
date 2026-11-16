@@ -3,6 +3,8 @@ package com.dante.dispensalud.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
@@ -34,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.dante.dispensalud.domain.auth.AuthSession
+import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.viewmodel.AuthOperationState
@@ -52,6 +59,8 @@ fun AuthScreen(
     onSignOut: () -> Unit,
     onClearMessage: () -> Unit,
     onDemo: () -> Unit,
+    selectedProfile: PresentationProfile? = null,
+    onProfileSelected: (PresentationProfile) -> Unit = {},
 ) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -66,6 +75,13 @@ fun AuthScreen(
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
                 val compact = maxHeight < 700.dp || LocalDensity.current.fontScale > 1.2f
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val heroHeight = when {
+                    keyboardVisible -> 72.dp
+                    maxHeight < 400.dp -> 88.dp
+                    LocalDensity.current.fontScale > 1.4f -> 128.dp
+                    maxHeight < 620.dp -> 156.dp
+                    else -> 188.dp
+                }
                 Column(
                     Modifier.widthIn(max = 520.dp).fillMaxSize()
                         .verticalScroll(scroll).padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 12.dp),
@@ -80,8 +96,8 @@ fun AuthScreen(
                             LoadingState(cards = 1)
                         }
                         AuthSession.SignedOut -> SignedOutForm(operation, onSignIn, onRegister, onResetPassword, onClearMessage, onDemo,
-                            compact = compact, keyboardVisible = keyboardVisible, onAbout = { showAbout = true },
-                            onFormChanged = { scope.launch { scroll.scrollTo(0) } })
+                            compact = compact, heroHeight = heroHeight, onAbout = { showAbout = true },
+                            onFormChanged = { scope.launch { scroll.scrollTo(0) } }, onProfileSelected = onProfileSelected)
                         is AuthSession.PendingVerification -> {
                             GlowIcon(Icons.Outlined.MarkEmailUnread, size = 72.dp)
                             AuthHeading("Verifica tu correo")
@@ -107,6 +123,9 @@ fun AuthScreen(
                                 Spacer(Modifier.height(12.dp))
                                 Text("Los datos de demostración permanecen separados de tu cuenta.")
                             }
+                            Text("Perfil de presentación", style = MaterialTheme.typography.titleMedium)
+                            ProfileSelector(selectedProfile, onProfileSelected, enabled = !operation.loading)
+                            if (selectedProfile == null) Text("Elige Usuario o Cuidador.", color = DispensaludColors.TextSecondary)
                             AuthFeedback(operation)
                             PrimaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), loading = operation.loading)
                             TextButton(onClick = { showAbout = true }) { Text("Acerca de Dispensalud") }
@@ -135,9 +154,10 @@ private fun SignedOutForm(
     onClearMessage: () -> Unit,
     onDemo: () -> Unit,
     compact: Boolean,
-    keyboardVisible: Boolean,
+    heroHeight: androidx.compose.ui.unit.Dp,
     onAbout: () -> Unit,
     onFormChanged: () -> Unit,
+    onProfileSelected: (PresentationProfile) -> Unit,
 ) {
     var form by rememberSaveable { mutableStateOf("login") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -145,10 +165,23 @@ private fun SignedOutForm(
     // Deliberadamente sin rememberSaveable: las contraseñas no van al Bundle ni al disco.
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
-    var role by rememberSaveable { mutableStateOf("Familiar") }
+    // Conserva el tipo String para normalizar también un Bundle de la versión anterior.
+    var role by rememberSaveable { mutableStateOf("") }
+    val selectedProfile = PresentationProfile.fromStored(role)
+    var profileError by remember { mutableStateOf<String?>(null) }
+    val profileLocation = remember { BringIntoViewRequester() }
+    LaunchedEffect(profileError) { if (profileError != null) profileLocation.bringIntoView() }
+    LaunchedEffect(role) {
+        PresentationProfile.fromStored(role)?.let {
+            if (role != it.label) role = it.label
+            onProfileSelected(it)
+        }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val changeForm: (String) -> Unit = {
+        keyboard?.hide()
+        focus.clearFocus()
         password = ""
         confirmation = ""
         form = it
@@ -161,7 +194,9 @@ private fun SignedOutForm(
     val submit = {
         keyboard?.hide()
         focus.clearFocus()
-        when (form) {
+        if (form != "reset" && selectedProfile == null) {
+            profileError = "Selecciona Usuario o Cuidador para continuar."
+        } else when (form) {
             "register" -> onRegister(name, email, password, confirmation)
             "reset" -> onResetPassword(email)
             else -> onSignIn(email, password)
@@ -169,35 +204,27 @@ private fun SignedOutForm(
     }
 
     if (form == "login") {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Tu salud,", style = MaterialTheme.typography.titleLarge)
-                    Text("nuestra prioridad", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                        color = DispensaludColors.Primary)
-                    if (!compact) Text("Control y monitoreo de medicación para adultos mayores", style = MaterialTheme.typography.bodySmall,
-                        color = DispensaludColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
-                }
-                PillBoxImage(Modifier.width(if (compact) 100.dp else 128.dp)
-                    .height(if (keyboardVisible) 68.dp else if (compact) 112.dp else 144.dp))
-            }
-            Text("PillBox Pro · Imagen de referencia", style = MaterialTheme.typography.bodySmall,
-                color = DispensaludColors.TextSecondary, modifier = Modifier.align(Alignment.End))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(buildAnnotatedString {
+                append("Tu salud,\nnuestra ")
+                withStyle(SpanStyle(color = DispensaludColors.Primary)) { append("prioridad") }
+            }, style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().semantics { heading() })
+            PillBoxImage(Modifier.fillMaxWidth().height(heroHeight))
         }
     }
     DsCard(contentPadding = PaddingValues(if (compact) 16.dp else 20.dp)) {
         val title = when (form) { "register" -> "Crear cuenta"; "reset" -> "Recuperar contraseña"; else -> "Iniciar sesión" }
         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Spacer(Modifier.height(16.dp))
-        if (form == "login") {
-            Text("Selecciona tu rol", style = MaterialTheme.typography.bodyMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Familiar", "Cuidador", "Enfermera").forEach { label ->
-                    FilterChip(selected = role == label, onClick = { role = label }, enabled = !operation.loading,
-                        label = { Text(label) })
-                }
-            }
-            Text("Preferencia visual; no concede acceso a datos de otras personas.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+        if (form != "reset") {
+            Text("Selecciona tu perfil", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            ProfileSelector(selectedProfile, { role = it.label; profileError = null },
+                Modifier.bringIntoViewRequester(profileLocation), enabled = !operation.loading)
+            if (profileError != null) Text(requireNotNull(profileError), color = DispensaludColors.Error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Spacer(Modifier.height(16.dp))
         }
         if (form == "register") {

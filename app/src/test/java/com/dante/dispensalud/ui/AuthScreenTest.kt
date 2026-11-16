@@ -46,7 +46,9 @@ class AuthScreenTest {
 
     @Test fun `rol no inicia sesion y demostracion requiere accion explicita`() {
         ui.setContent(content())
-        ui.onNodeWithText("Enfermera").performScrollTo().performClick()
+        ui.onNodeWithText("Usuario").performScrollTo().performClick()
+        ui.onNodeWithText("Familiar").assertDoesNotExist()
+        ui.onNodeWithText("Enfermera").assertDoesNotExist()
         assertEquals(0, signInRequests)
         assertEquals(0, demoRequests)
         ui.onNodeWithText("Modo demostración").performScrollTo().performClick()

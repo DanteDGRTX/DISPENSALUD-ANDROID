@@ -2,14 +2,13 @@ package com.dante.dispensalud.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -26,25 +25,28 @@ fun DispensaludLogo(modifier: Modifier = Modifier, description: String? = string
 
 @Composable
 fun TecsupLogo(modifier: Modifier = Modifier, width: Dp = 112.dp) {
-    // El original tiene letras oscuras: se conserva su color sobre una placa clara.
-    Surface(modifier = modifier.width(width), shape = RoundedCornerShape(8.dp), color = Color(0xFFF7F9FC)) {
-        Image(painterResource(R.drawable.brand_tecsup), stringResource(R.string.brand_tecsup),
-            Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().aspectRatio(707f / 213f),
-            contentScale = ContentScale.Fit)
-    }
+    Image(painterResource(R.drawable.brand_tecsup), stringResource(R.string.brand_tecsup),
+        modifier.width(width).aspectRatio(707f / 213f), contentScale = ContentScale.Fit)
 }
 
 @Composable
 fun BrandLockup(modifier: Modifier = Modifier, compact: Boolean = false) {
-    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DispensaludLogo(Modifier.height(if (compact) 32.dp else 42.dp).aspectRatio(281f / 246f), description = null)
-            Text("Dispensalud", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                color = DispensaludColors.TextPrimary)
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val dense = compact || maxWidth < 360.dp
+        val showName = maxWidth >= 240.dp
+        Row(horizontalArrangement = Arrangement.spacedBy(if (dense) 10.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DispensaludLogo(Modifier.height(if (dense) 28.dp else 36.dp).aspectRatio(281f / 246f),
+                    description = if (showName) null else stringResource(R.string.brand_dispensalud))
+                if (showName) Text("Dispensalud", style = when {
+                    LocalDensity.current.fontScale > 1.4f -> MaterialTheme.typography.bodyMedium
+                    dense -> MaterialTheme.typography.titleMedium
+                    else -> MaterialTheme.typography.titleLarge
+                }, color = DispensaludColors.TextPrimary)
+            }
+            VerticalDivider(Modifier.height(if (dense) 24.dp else 30.dp), color = DispensaludColors.Border)
+            TecsupLogo(width = if (dense) 92.dp else 120.dp)
         }
-        TecsupLogo(Modifier.align(Alignment.CenterVertically), width = if (compact) 104.dp else 128.dp)
     }
 }
 

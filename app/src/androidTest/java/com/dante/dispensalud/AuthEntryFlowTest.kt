@@ -30,6 +30,7 @@ class AuthEntryFlowTest {
     @Test fun acceso_registro_recuperacion_y_demo_sin_crear_cuentas() {
         waitText("Iniciar sesión")
         screenshot("firebase-login")
+        click("Usuario")
         click("Ingresar")
         waitText("Ingresa un correo electrónico válido.")
         click("¿No tienes cuenta? Crear cuenta")

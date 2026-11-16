@@ -5,9 +5,10 @@ Requiere Pillow. Ejecutar: python tools/prepare_brand_assets.py --source <carpet
 import argparse
 import hashlib
 import json
+from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,40 @@ SOURCES = {
     "brand_tecsup": "TECSUO_LOGO-removebg-preview.png",
     "brand_dispensalud": "LOGO DISOENSALID.png",
 }
+
+
+def remove_outer_background(image):
+    """Quita solo el azul conectado al borde, sin vaciar huecos internos del logo."""
+    pixels = image.load()
+    background = pixels[0, 0][:3]
+    visited = set()
+    pending = deque([(x, y) for x in range(image.width) for y in (0, image.height - 1)] +
+                    [(x, y) for y in range(image.height) for x in (0, image.width - 1)])
+    while pending:
+        x, y = pending.popleft()
+        if (x, y) in visited or not (0 <= x < image.width and 0 <= y < image.height):
+            continue
+        visited.add((x, y))
+        color = pixels[x, y]
+        if max(abs(color[i] - background[i]) for i in range(3)) > 24:
+            continue
+        pixels[x, y] = (*color[:3], 0)
+        pending.extend(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+    return image
+
+
+def tecsup_dark_variant(image):
+    """Variante para fondo oscuro: solo letras neutras oscuras pasan a blanco.
+
+    El símbolo azul, el lema azul, las zonas blancas y el alfa se conservan.
+    """
+    pixels = image.load()
+    for y in range(min(160, image.height)):
+        for x in range(180, image.width):
+            r, g, b, a = pixels[x, y]
+            if max(r, g, b) - min(r, g, b) < 24 and max(r, g, b) < 110:
+                pixels[x, y] = (247, 249, 252, a)
+    return image
 
 
 def prepare(source: Path):
@@ -41,6 +76,10 @@ def prepare(source: Path):
             image = image.crop(bounds)
         if max(image.size) > 896:
             image.thumbnail((896, 896), Image.Resampling.LANCZOS)
+        if resource == "brand_dispensalud":
+            image = remove_outer_background(image)
+        elif resource == "brand_tecsup":
+            image = tecsup_dark_variant(image)
         destination = output / f"{resource}.webp"
         image.save(destination, "WEBP", lossless=True, method=6, exact=True)
         images[resource] = image
@@ -54,6 +93,7 @@ def prepare(source: Path):
             "output": str(destination.relative_to(ROOT)).replace("\\", "/"),
             "output_size": image.size,
             "output_bytes": destination.stat().st_size,
+            "presentation": "Transparencia exterior; variante nocturna sin placa" if resource.startswith("brand_") else "Producto original",
         }
         assert original.read_bytes() == original_bytes, "El original no debe cambiar"
 
@@ -64,12 +104,10 @@ def prepare(source: Path):
     splash.alpha_composite(mark, ((864 - mark.width) // 2, (864 - mark.height) // 2))
     splash.save(output / "brand_splash_icon.png", optimize=True)
 
-    # Área de marca nativa 200x80 dp a 3x; el texto oscuro de TECSUP mantiene
-    # sus colores originales y se apoya en una placa clara.
+    # Área de marca nativa 200x80 dp a 3x, ahora sin placa rectangular.
     partner = images["brand_tecsup"].copy()
     partner.thumbnail((480, 150), Image.Resampling.LANCZOS)
     branding = Image.new("RGBA", (600, 240), (0, 0, 0, 0))
-    ImageDraw.Draw(branding).rounded_rectangle((30, 30, 570, 210), radius=24, fill="#F7F9FC")
     branding.alpha_composite(partner, ((600 - partner.width) // 2, (240 - partner.height) // 2))
     branding.save(output / "brand_splash_tecsup.png", optimize=True)
 
