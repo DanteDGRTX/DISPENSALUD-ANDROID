@@ -20,6 +20,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -36,6 +37,7 @@ import com.dante.dispensalud.domain.auth.AuthSession
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.viewmodel.AuthOperationState
+import kotlinx.coroutines.launch
 
 /** El estado de Firebase es la única puerta a la cuenta. Ningún destino de Room vive aquí. */
 @Composable
@@ -51,64 +53,72 @@ fun AuthScreen(
     onClearMessage: () -> Unit,
     onDemo: () -> Unit,
 ) {
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    if (showAbout) AboutDialog { showAbout = false }
     // Volver del navegador de correo vuelve a consultar Firebase, incluido el token.
     if (session is AuthSession.PendingVerification || session is AuthSession.Verified) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRefresh() }
     }
     CompositionLocalProvider(LocalContentColor provides DispensaludColors.TextPrimary) {
         GradientBackground {
-            Column(
-                Modifier.fillMaxSize().safeDrawingPadding().imePadding()
-                    .verticalScroll(rememberScrollState()).padding(24.dp).widthIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GlowIcon(Icons.Outlined.FavoriteBorder, size = 36.dp)
-                    Text("Dispensalud", style = MaterialTheme.typography.titleLarge)
-                    Text("· TECSUP", style = MaterialTheme.typography.labelLarge, color = DispensaludColors.TextSecondary)
-                }
-                when (session) {
-                    AuthSession.Restoring -> {
-                        Text("Restaurando sesión…", style = MaterialTheme.typography.titleLarge)
-                        LoadingState(cards = 1)
-                    }
-                    AuthSession.SignedOut -> SignedOutForm(operation, onSignIn, onRegister, onResetPassword, onClearMessage, onDemo)
-                    is AuthSession.PendingVerification -> {
-                        GlowIcon(Icons.Outlined.MarkEmailUnread, size = 72.dp)
-                        AuthHeading("Verifica tu correo")
-                        DsCard {
-                            Text("Enviamos la verificación a:")
-                            Text(session.user.email, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(12.dp))
-                            Text("Abre el enlace del correo y vuelve a Dispensalud. Si no lo encuentras, revisa spam o solicita otro envío.")
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                val compact = maxHeight < 700.dp || LocalDensity.current.fontScale > 1.2f
+                val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                Column(
+                    Modifier.widthIn(max = 520.dp).fillMaxSize()
+                        .verticalScroll(scroll).padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BrandLockup(compact = compact)
+                    when (session) {
+                        AuthSession.Restoring -> {
+                            Text("Restaurando sesión…", style = MaterialTheme.typography.titleLarge)
+                            PillBoxImage(Modifier.width(148.dp).height(164.dp))
+                            LoadingState(cards = 1)
                         }
-                        AuthFeedback(operation)
-                        PrimaryButton("Ya verifiqué mi correo", onRefresh, Modifier.fillMaxWidth(), loading = operation.loading)
-                        SecondaryButton("Reenviar verificación", onResendVerification, Modifier.fillMaxWidth(), enabled = !operation.loading)
-                        TextButton(onClick = onSignOut, enabled = !operation.loading) { Text("Cerrar sesión y usar otra cuenta") }
-                    }
-                    is AuthSession.Verified -> {
-                        GlowIcon(Icons.Outlined.VerifiedUser, size = 72.dp)
-                        AuthHeading("Tu cuenta")
-                        DsCard {
-                            if (session.user.name.isNotBlank()) Text(session.user.name, style = MaterialTheme.typography.titleLarge)
-                            Text(session.user.email, color = DispensaludColors.TextSecondary)
-                            Spacer(Modifier.height(16.dp))
-                            Text("Tus pacientes y tratamientos se guardan por separado en este teléfono. La sincronización con otros dispositivos está pendiente.")
-                            Spacer(Modifier.height(12.dp))
-                            Text("Los datos de demostración permanecen separados de tu cuenta.")
+                        AuthSession.SignedOut -> SignedOutForm(operation, onSignIn, onRegister, onResetPassword, onClearMessage, onDemo,
+                            compact = compact, keyboardVisible = keyboardVisible, onAbout = { showAbout = true },
+                            onFormChanged = { scope.launch { scroll.scrollTo(0) } })
+                        is AuthSession.PendingVerification -> {
+                            GlowIcon(Icons.Outlined.MarkEmailUnread, size = 72.dp)
+                            AuthHeading("Verifica tu correo")
+                            DsCard {
+                                Text("Enviamos la verificación a:")
+                                Text(session.user.email, style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(12.dp))
+                                Text("Abre el enlace del correo y vuelve a Dispensalud. Si no lo encuentras, revisa spam o solicita otro envío.")
+                            }
+                            AuthFeedback(operation)
+                            PrimaryButton("Ya verifiqué mi correo", onRefresh, Modifier.fillMaxWidth(), loading = operation.loading)
+                            SecondaryButton("Reenviar verificación", onResendVerification, Modifier.fillMaxWidth(), enabled = !operation.loading)
+                            TextButton(onClick = onSignOut, enabled = !operation.loading) { Text("Cerrar sesión y usar otra cuenta") }
                         }
-                        AuthFeedback(operation)
-                        PrimaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), loading = operation.loading)
-                    }
-                    is AuthSession.Unavailable -> {
-                        GlowIcon(Icons.Outlined.CloudOff, size = 72.dp)
-                        AuthHeading("No pudimos comprobar tu sesión")
-                        Text(session.message, textAlign = TextAlign.Center)
-                        AuthFeedback(operation)
-                        PrimaryButton("Reintentar conexión", onRefresh, Modifier.fillMaxWidth(), loading = operation.loading)
-                        SecondaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), enabled = !operation.loading)
+                        is AuthSession.Verified -> {
+                            GlowIcon(Icons.Outlined.VerifiedUser, size = 72.dp)
+                            AuthHeading("Tu cuenta")
+                            DsCard {
+                                if (session.user.name.isNotBlank()) Text(session.user.name, style = MaterialTheme.typography.titleLarge)
+                                Text(session.user.email, color = DispensaludColors.TextSecondary, modifier = Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(16.dp))
+                                Text("Tus pacientes y tratamientos se guardan por separado en este teléfono. La sincronización con otros dispositivos está pendiente.")
+                                Spacer(Modifier.height(12.dp))
+                                Text("Los datos de demostración permanecen separados de tu cuenta.")
+                            }
+                            AuthFeedback(operation)
+                            PrimaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), loading = operation.loading)
+                            TextButton(onClick = { showAbout = true }) { Text("Acerca de Dispensalud") }
+                        }
+                        is AuthSession.Unavailable -> {
+                            GlowIcon(Icons.Outlined.CloudOff, size = 72.dp)
+                            AuthHeading("No pudimos comprobar tu sesión")
+                            Text(session.message, textAlign = TextAlign.Center)
+                            AuthFeedback(operation)
+                            PrimaryButton("Reintentar conexión", onRefresh, Modifier.fillMaxWidth(), loading = operation.loading)
+                            SecondaryButton("Cerrar sesión", onSignOut, Modifier.fillMaxWidth(), enabled = !operation.loading)
+                        }
                     }
                 }
             }
@@ -124,6 +134,10 @@ private fun SignedOutForm(
     onResetPassword: (String) -> Unit,
     onClearMessage: () -> Unit,
     onDemo: () -> Unit,
+    compact: Boolean,
+    keyboardVisible: Boolean,
+    onAbout: () -> Unit,
+    onFormChanged: () -> Unit,
 ) {
     var form by rememberSaveable { mutableStateOf("login") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -139,6 +153,7 @@ private fun SignedOutForm(
         confirmation = ""
         form = it
         onClearMessage()
+        onFormChanged()
     }
     // Vaciar también al enviar la app al fondo; nunca persistir credenciales escritas.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { password = ""; confirmation = "" }
@@ -154,15 +169,23 @@ private fun SignedOutForm(
     }
 
     if (form == "login") {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AuthHeading("Tu salud,")
-            Text("nuestra prioridad", style = MaterialTheme.typography.headlineLarge, color = DispensaludColors.Primary)
-            Spacer(Modifier.height(8.dp))
-            Text("Control y monitoreo de medicación para adultos mayores", textAlign = TextAlign.Center, color = DispensaludColors.TextSecondary)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Tu salud,", style = MaterialTheme.typography.titleLarge)
+                    Text("nuestra prioridad", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                        color = DispensaludColors.Primary)
+                    if (!compact) Text("Control y monitoreo de medicación para adultos mayores", style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
+                }
+                PillBoxImage(Modifier.width(if (compact) 100.dp else 128.dp)
+                    .height(if (keyboardVisible) 68.dp else if (compact) 112.dp else 144.dp))
+            }
+            Text("PillBox Pro · Imagen de referencia", style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.TextSecondary, modifier = Modifier.align(Alignment.End))
         }
-        GlowIcon(Icons.Outlined.Medication, size = 76.dp)
     }
-    DsCard(contentPadding = PaddingValues(20.dp)) {
+    DsCard(contentPadding = PaddingValues(if (compact) 16.dp else 20.dp)) {
         val title = when (form) { "register" -> "Crear cuenta"; "reset" -> "Recuperar contraseña"; else -> "Iniciar sesión" }
         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Spacer(Modifier.height(16.dp))
@@ -212,6 +235,7 @@ private fun SignedOutForm(
         TextButton(onClick = { changeForm("register") }, enabled = !operation.loading) { Text("¿No tienes cuenta? Crear cuenta") }
         SecondaryButton("Modo demostración", onDemo, Modifier.fillMaxWidth(), enabled = !operation.loading)
         Text("Datos ficticios locales, separados de tu cuenta.", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
+        TextButton(onClick = onAbout, enabled = !operation.loading) { Text("Acerca de Dispensalud") }
     } else {
         TextButton(onClick = { changeForm("login") }, enabled = !operation.loading) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)

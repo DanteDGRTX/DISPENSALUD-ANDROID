@@ -40,7 +40,10 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
         }
         when (val current = state) {
             UiState.Loading -> item { LoadingState() }
-            UiState.Empty -> item { EmptyState("Empieza por un paciente", "Registra un paciente para ver su panel.", actionLabel = "Ir a Pacientes", onAction = onPatients) }
+            UiState.Empty -> {
+                item { EmptyState("Empieza por un paciente", "Registra un paciente para ver su panel.", actionLabel = "Ir a Pacientes", onAction = onPatients) }
+                item { DsCard { PillBoxPreview() } }
+            }
             is UiState.Error -> item { ErrorState(current.error, vm::retry) }
             is UiState.Success -> {
                 val data = current.data
@@ -66,16 +69,21 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                     SectionTitle(if (demoMode) "Dispensador de demostración" else "Dispensador")
                     DsCard(glow = true) {
                         val device = data.dispositivo
-                        if (!demoMode) Text("La conexión al dispensador se implementará en una próxima etapa.")
-                        else if (device == null) Text("Sin dispositivo asociado a este paciente.")
+                        if (!demoMode) {
+                            PillBoxPreview()
+                            Text("La conexión al dispensador se implementará en una próxima etapa.", style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
+                        }
+                        else if (device == null) PillBoxPreview()
                         else {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                GlowIcon(Icons.Outlined.Medication, size = 60.dp)
+                                PillBoxImage(Modifier.width(64.dp).height(74.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text("PillBox Pro · Demo", style = MaterialTheme.typography.titleMedium)
                                     Text("Batería registrada: ${device.bateria}%")
                                 }
                             }
+                            Text("Imagen de referencia · Sin dispositivo vinculado", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
                             Spacer(Modifier.height(12.dp))
                             StatusBadge(if (device.conectado) "Conectado (demo)" else "Desconectado (demo)",
                                 if (device.conectado) DispensaludColors.Success else DispensaludColors.Warning)

@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -75,15 +76,14 @@ internal fun PatientWorkspace(
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val main = isMainDestination(entry?.destination)
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    if (showAbout) AboutDialog { showAbout = false }
     Scaffold(
         containerColor = DispensaludColors.Background,
         topBar = {
             if (route != "welcome") TopAppBar(
                 title = {
-                    Column {
-                        Text("Dispensalud", style = MaterialTheme.typography.titleLarge)
-                        Text(if (demoMode) "MODO DEMOSTRACIÓN" else "CUENTA · DATOS LOCALES", style = MaterialTheme.typography.labelSmall, color = DispensaludColors.Primary)
-                    }
+                    BrandTopTitle(if (demoMode) "MODO DEMOSTRACIÓN" else "CUENTA · DATOS LOCALES")
                 },
                 navigationIcon = {
                     if (!main) IconButton(onClick = { nav.popBackStack() }) {
@@ -91,6 +91,7 @@ internal fun PatientWorkspace(
                     }
                 },
                 actions = {
+                    if (demoMode) IconButton(onClick = { showAbout = true }) { Icon(Icons.Outlined.Info, "Acerca de Dispensalud") }
                     if (!demoMode && route != "account") IconButton(onClick = { nav.navigate("account") { launchSingleTop = true } }) {
                         Icon(Icons.Outlined.PersonOutline, "Mi cuenta")
                     }
@@ -99,6 +100,7 @@ internal fun PatientWorkspace(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DispensaludColors.Background),
+                expandedHeight = 64.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.8f),
             )
         },
         bottomBar = {
@@ -156,7 +158,8 @@ private fun WelcomeScreen(application: DispensaludApplication, onExit: () -> Uni
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
     ) {
-        GlowIcon(Icons.Outlined.Medication, size = 80.dp)
+        BrandLockup(compact = true)
+        PillBoxPreview()
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Dispensalud", style = MaterialTheme.typography.displaySmall)
             Text("El cuidado, a tu alcance.", style = MaterialTheme.typography.titleLarge, color = DispensaludColors.TextSecondary)

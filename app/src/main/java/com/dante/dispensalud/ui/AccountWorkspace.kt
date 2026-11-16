@@ -38,7 +38,7 @@ internal fun AccountWorkspace(
         }
     } else {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Dispensalud", style = MaterialTheme.typography.headlineMedium, color = DispensaludColors.TextPrimary)
+            BrandLockup(compact = true)
             if (state is AccountWorkspaceState.Error) {
                 ErrorState(AppError(ErrorCode.STORAGE, "No se pudieron abrir los datos locales"), onRetry)
             } else LoadingState(cards = 1)
