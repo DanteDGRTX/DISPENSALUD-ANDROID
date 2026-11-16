@@ -1,5 +1,6 @@
 package com.dante.dispensalud.ui
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -84,6 +85,7 @@ internal fun PatientWorkspace(
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val main = isMainDestination(entry?.destination)
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     var showAbout by rememberSaveable { mutableStateOf(false) }
     if (showAbout) AboutDialog { showAbout = false }
     Scaffold(
@@ -94,7 +96,12 @@ internal fun PatientWorkspace(
                     BrandTopTitle(if (demoMode) "MODO DEMOSTRACIÓN" else "CUENTA · DATOS LOCALES")
                 },
                 navigationIcon = {
-                    if (!main) IconButton(onClick = { nav.popBackStack() }) {
+                    if (!main) IconButton(
+                        onClick = {
+                            if (backDispatcher?.hasEnabledCallbacks() == true) backDispatcher.onBackPressed()
+                            else nav.popBackStack()
+                        },
+                    ) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver")
                     }
                 },

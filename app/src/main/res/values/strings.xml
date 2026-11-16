@@ -30,4 +30,10 @@
     <string name="alert_filter_stock">Stock</string>
     <string name="alert_filter_battery">Batería</string>
     <string name="alert_filter_disconnected">Conexión</string>
+    <string name="sync_state_syncing">Sincronizando</string>
+    <string name="sync_state_syncing_detail">Actualizando los datos de tu cuenta…</string>
+    <string name="sync_state_pending">Cambios pendientes</string>
+    <string name="sync_state_pending_detail">Guardado en este teléfono. Se sincronizará cuando haya conexión.</string>
+    <string name="sync_state_error">Error de sincronización</string>
+    <string name="sync_state_error_detail">No se pudieron sincronizar los cambios. Tus datos siguen guardados localmente.</string>
 </resources>

@@ -47,4 +47,15 @@ class FormValidationTest {
         assertFalse(changed.activo)
         assertEquals("08:00", changed.horarios.first().toString())
     }
+
+    @Test fun `edicion de paciente conserva identificador original`() {
+        val original = validatePatientForm("Ana Pérez", "68", "Contacto inicial", null, "Nota inicial")
+        val updated = validatePatientForm(" Ana María Pérez ", "69", " Nuevo contacto ", "content://local/photo.jpg", " Nota editada ", original)
+        assertEquals(original.id, updated.id)
+        assertEquals("Ana María Pérez", updated.nombre)
+        assertEquals(69, updated.edad)
+        assertEquals("Nuevo contacto", updated.contactoEmergencia)
+        assertEquals("content://local/photo.jpg", updated.foto)
+        assertEquals("Nota editada", updated.notas)
+    }
 }

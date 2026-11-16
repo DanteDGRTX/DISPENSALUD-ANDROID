@@ -12,10 +12,34 @@ fun parseFormDate(value: String, label: String): LocalDate = try {
     throw IllegalArgumentException("$label: usa una fecha válida con formato AAAA-MM-DD")
 }
 
-fun validatePatientForm(name: String, age: String, contact: String, photo: String?, notes: String): Patient = Patient(
-    nombre = name.trim(), edad = age.trim().toIntOrNull() ?: throw IllegalArgumentException("Ingresa una edad entre 0 y 130"),
-    contactoEmergencia = contact.trim(), foto = photo, notas = notes.trim(),
-)
+fun validatePatientForm(
+    name: String,
+    age: String,
+    contact: String,
+    photo: String?,
+    notes: String,
+    original: Patient? = null,
+): Patient {
+    val parsedAge = age.trim().toIntOrNull() ?: throw IllegalArgumentException("Ingresa una edad entre 0 y 130")
+    val normalizedPhoto = photo?.trim()?.takeIf { it.isNotEmpty() }
+    return if (original == null) {
+        Patient(
+            nombre = name.trim(),
+            edad = parsedAge,
+            contactoEmergencia = contact.trim(),
+            foto = normalizedPhoto,
+            notas = notes.trim(),
+        )
+    } else {
+        original.copy(
+            nombre = name.trim(),
+            edad = parsedAge,
+            contactoEmergencia = contact.trim(),
+            foto = normalizedPhoto,
+            notas = notes.trim(),
+        )
+    }
+}
 
 fun validateTreatmentForm(patientId: String, original: Treatment?, medicine: String, dose: String, times: String,
     compartment: String, start: String, end: String, active: Boolean): Treatment {

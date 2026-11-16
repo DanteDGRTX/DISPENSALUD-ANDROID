@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -81,7 +82,14 @@ internal fun AlertCard(alert: AppAlert, patientName: String? = null, onRead: (()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlowIcon(visual.icon, tint = visual.color)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(visual.title), style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(visual.title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    StatusBadge(stringResource(visual.severity), visual.color)
+                }
                 patientName?.let { Text(it, color = DispensaludColors.TextSecondary) }
                 Text(alert.mensaje)
                 Text(Formats.dateTime(alert.fecha), style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
@@ -89,7 +97,7 @@ internal fun AlertCard(alert: AppAlert, patientName: String? = null, onRead: (()
         }
         Spacer(Modifier.height(10.dp))
         if (alert.leida) StatusBadge("Leída", DispensaludColors.TextSecondary)
-        else if (onRead != null) SecondaryButton("Marcar como leída", onRead, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        else if (onRead != null) SecondaryButton("Marcar como leída", { if (!busy) onRead() }, enabled = !busy, modifier = Modifier.fillMaxWidth())
         else StatusBadge("Sin leer", visual.color)
     }
 }

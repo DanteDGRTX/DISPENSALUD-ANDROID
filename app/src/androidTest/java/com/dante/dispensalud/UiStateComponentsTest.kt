@@ -74,4 +74,22 @@ class UiStateComponentsTest {
             ui.onNodeWithText("Iniciales").assertIsDisplayed()
         } finally { file.delete() }
     }
+
+    @Test fun sync_visual_states_render_syncing_pending_and_error_with_retry() {
+        var state by mutableStateOf<SyncVisualState>(SyncVisualState.Syncing)
+        var retries = 0
+        ui.setContent {
+            DispensaludTheme {
+                SyncStatusBanner(state, onRetry = { retries++ })
+            }
+        }
+        ui.onNodeWithText("Sincronizando").assertIsDisplayed()
+        ui.runOnIdle { state = SyncVisualState.PendingChanges(2) }
+        ui.onNodeWithText("Cambios pendientes").assertIsDisplayed()
+        ui.runOnIdle { state = SyncVisualState.SyncError("Error de red local") }
+        ui.onNodeWithText("Error de sincronización").assertIsDisplayed()
+        ui.onNodeWithText("Error de red local").assertIsDisplayed()
+        ui.onNodeWithText("Reintentar").performClick()
+        ui.runOnIdle { assertEquals(1, retries) }
+    }
 }
