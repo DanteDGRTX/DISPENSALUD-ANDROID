@@ -9,10 +9,11 @@
 Implementada en `D:\dispensalud-codex`, rama `feature/codex-data`, sobre un
 historial que incluye `3925546`. Git estaba limpio al comenzar. Se comprobó
 `app/google-services.json`: proyecto **dispensalud-130f5**, aplicación Android
-**com.dante.dispensalud**, database **(default)**. No se incorpora otra rama,
-no se modifica `ui/`, tema, navegación o recursos y no se activa facturación.
+**com.dante.dispensalud**, database **(default)**. La entrega inicial no incorporó otra rama ni modificó UI. La integración autorizada
+posterior incorpora `c5556e3` mediante el merge `e8b0c7e`; no se activa facturación.
+Ver [contrato actualizado, agenda y reglas ampliadas](INTEGRATED_VERSION.md).
 
-## Contrato para Antigravity
+## Contrato de sincronización
 
 Se conservan los métodos actuales de repositorios y ViewModels, `uiState`,
 `operationState`, `AccountWorkspaceState` y su factory. `AccountDataSessionFactory`
@@ -26,7 +27,7 @@ Hilt utiliza el constructor con `AccountSyncFactory` y transporte real.
 | `syncState: StateFlow<SyncState>` | Recoger con el ciclo de vida de la cuenta actual |
 | `syncNow()` | Despertar el motor; no inicia servicio de segundo plano |
 | `syncConflicts(): AppResult<List<SyncConflict>>` | Consulta suspendida; snapshots tipados local/remoto para revisar antes de elegir |
-| `resolveSyncConflict(collection, id, resolution)` | `KEEP_LOCAL` o `USE_REMOTE`, decisión explícita de la persona |
+| `resolveSyncConflict(collection, id, resolution)` | `KEEP_LOCAL`, `USE_REMOTE` o `RECOVER_MANUAL`, decisión explícita de la persona |
 | `deleteSyncedRecord(collection, id)` | Baja lógica persistente de datos clínicos |
 | `syncOperationState: StateFlow<UiState<Unit>>` | Resultado local de resolver o dar de baja; no confirma envío al servidor |
 
@@ -53,11 +54,11 @@ Errores: `CONNECTION`, `AUTHENTICATION`, `PERMISSION`, `QUOTA`, `CONFLICT`,
 `syncOperationState` es independiente de los errores de sincronización remota:
 una escritura local puede ser exitosa aunque no haya conexión.
 
-Para integrar la UI después: sustituir los textos históricos de “sincronización
-pendiente” según este estado; ofrecer reintento y, para conflictos, mostrar ambas
-versiones antes de elegir. `KEEP_LOCAL` se rechaza si el servidor ya dio de baja
-el registro. No ejecutar estas acciones desde recomposición. Esta entrega no
-cambia esos textos ni añade botones, por el reparto de responsabilidades.
+La UI integrada recoge este estado en la cabecera de cuenta y permite reintento
+y revisión de ambas versiones antes de resolver. `KEEP_LOCAL` se rechaza si el
+servidor dio de baja el registro. Un resultado manual generado en conflicto con
+una baja puede recuperarse explícitamente sin resucitar el documento remoto.
+Las acciones solo se ejecutan por interacción de la persona.
 
 ## Estructura remota v1
 
@@ -99,10 +100,10 @@ Firestore conserva la réplica confirmada y arbitra las versiones entre equipos.
 No se presentan respuestas de red directamente ni se sustituye Room por una
 caché global de Firebase. La base por UID sigue usando el SHA-256 completo.
 
-Room pasa de v1 a **v2** con `MIGRATION_1_2`: solo añade `sync_records`, sin
-borrar ni reconstruir tablas clínicas. Se aplica también al abrir la demo,
-cuya tabla de sincronización permanece vacía y cuyo contenido no se exporta.
-Se exporta el esquema v2 y se prueba abrir una base creada desde el esquema v1.
+Room actual es **v3**: `MIGRATION_1_2` añade `sync_records`; `MIGRATION_2_3` añade
+la metadata de agenda y registro manual conservando las filas y la cola. Se
+exportan los esquemas 1, 2 y 3; se prueban las rutas 1→3 y 2→3, incluyendo
+pendientes y conflictos existentes. La demo se migra sin exportar sus datos.
 
 Cada escritura de los repositorios de **cuenta** confirma el dato y su entrada
 de cola en la misma transacción Room. `sync_records` guarda colección/ID,
@@ -142,13 +143,12 @@ local pendiente conserva ambos snapshots y bloquea ese registro hasta resolver.
 No decide el reloj del celular ni hay sobrescritura silenciosa. Los demás
 registros pueden avanzar si sus dependencias permiten el envío.
 
-Una baja pendiente se rebasa sobre una edición remota nueva y vuelve a intentar
-la baja. Una baja remota siempre impide resucitar el ID; si había edición local,
-se conserva para revisión. Los conflictos o invariantes no soportados se exponen
-como error, sin inventar copias con IDs distintos. El índice único de dosis de
-Room sigue protegiendo tratamiento/instante; datos remotos inconsistentes o
-duplicados semánticos introducidos por herramientas externas deben corregirse
-en el origen antes de importar, nunca se fusionan historiales silenciosamente.
+Una baja pendiente se rebasa sobre una edición remota nueva, salvo que cancele
+un pendiente y el servidor ya tenga un resultado confirmado: se conserva el
+resultado. Una baja remota impide resucitar el ID y conserva la edición local
+como conflicto. La recuperación manual es explícita y documentada en la entrega
+integrada. Room v3 distingue también el plan de generación en su índice; los
+pendientes duplicados de una misma ocurrencia convergen sin borrar resultados.
 
 Hay sondeo cada **60 segundos**, despertar por cambios/reintento y backoff de
 5, 10, 20, 40, 60 segundos ante errores, limitado a primer plano. Recuperar red
@@ -171,8 +171,9 @@ los commits remotos individuales pueden completarse en rondas diferentes.
 Los descendientes de un padre dado de baja se ocultan también por consulta,
 evitando reapariciones durante una descarga o envío parcial.
 
-**Desactivar** un tratamiento mediante su update actual (`activo=false`) solo
-actualiza ese campo: conserva visibles los eventos de dosis e historial.
+**Desactivar** un tratamiento conserva los resultados e historial. La agenda
+retira únicamente pendientes futuros generados, mediante tombstones. Los eventos
+heredados y manuales se conservan.
 Una baja explícita es otra operación, oculta esos registros y conserva las
 filas físicas y las relaciones. Las reglas no permiten borrar físicamente
 documentos ni pasar deleted de true a false. Administrar la base desde Console
@@ -202,7 +203,12 @@ su respuesta tardía se descarta y nunca utiliza B. La siguiente apertura de A
 reconcilia el resultado por la mutación durable. Cada UID tiene su propia base,
 cola, snapshots y ciclo; no se usa una caché global de documentos o tareas.
 
-## Reglas e índices: pendientes de publicar
+## Reglas e índices: publicación
+
+La ampliación de reglas de la versión integrada está **pendiente de publicar**.
+El detalle exacto y el recorrido de Console están en [INTEGRATED_VERSION.md](INTEGRATED_VERSION.md).
+Los resultados antiguos siguientes son históricos; los nuevos campos se validan
+con Emulator Suite, sin afirmar un despliegue en producción.
 
 Los archivos completos son [firestore.rules](firestore.rules) y
 [firestore.indexes.json](firestore.indexes.json). El destino revisado mediante el

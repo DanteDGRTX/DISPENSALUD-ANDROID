@@ -1,5 +1,10 @@
 # Firebase: configuración y autenticación, etapa 1
 
+> Actualización vigente: la integración de UI, sincronización y dosis está descrita en
+> [INTEGRATED_VERSION.md](INTEGRATED_VERSION.md). Este documento conserva el contrato
+> y la validación histórica de su etapa; sus pendientes de sincronización/generación
+> y pantalla temporal fueron superados por la entrega integrada.
+
 > La etapa 3 conecta datos mediante Firestore sin cambiar estas operaciones de
 > identidad ni requerir Firestore para autenticar. Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md).
 

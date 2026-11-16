@@ -5,7 +5,9 @@ Interfaz en español con Jetpack Compose y Material 3 en modo oscuro.
 
 **El dispositivo y los datos iniciales son de demostración.** La aplicación incluye autenticación real con
 Firebase por correo/contraseña. Cada cuenta verificada tiene pacientes y tratamientos locales propios;
-la demostración permanece separada. La sincronización sigue pendiente. No conecta con hardware ni dispensa medicamentos.
+la demostración permanece separada. La cuenta sincroniza con Firestore mientras la app está abierta,
+con estado real, reintentos y conflictos. Genera dosis futuras y permite confirmación manual.
+No conecta con hardware ni dispensa medicamentos. Ver [versión integrada y publicación de reglas](INTEGRATED_VERSION.md).
 
 ## Descargar e instalar
 
@@ -21,9 +23,9 @@ pueden corresponder al prototipo. Ver [configuración y prueba de acceso](FIREBA
 ## Funciones
 
 - **Cuenta:** registro, verificación y reenvío, acceso, recuperación, restauración y cierre de sesión con Firebase Auth.
-- Las cuentas verificadas acceden a sus datos **locales y separados por UID**. La demostración conserva datos ficticios independientes.
+- Las cuentas verificadas acceden a sus datos **aislados por UID con réplica Firestore**. La demostración conserva datos ficticios independientes.
 - **Inicio:** selección de paciente, próxima dosis existente, dosis del día, alertas y estado local del dispensador demo.
-- **Pacientes:** lista, búsqueda, registro manual, contacto de emergencia y foto local opcional con iniciales de respaldo.
+- **Pacientes:** lista, búsqueda, creación y edición, contacto de emergencia y foto local opcional con iniciales de respaldo.
 - **Tratamientos:** consulta, creación y edición de medicamento, dosis, horarios, compartimento, fechas y estado activo.
 - **Historial:** filtros por paciente, fechas y estado; adherencia calculada a partir de los eventos registrados.
 - **Alertas:** filtros de lectura y marcado como leídas.
@@ -77,10 +79,12 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 Validación real del 16 de noviembre en Pixel_10_Pro_XL: descarga, envío,
 edición remota, recuperación offline sin duplicados y reapertura correctos.
-Los avisos estáticos de UI y la generación de dosis siguen pendientes.
+La entrega integrada sustituye los avisos estáticos por el estado real y añade generación/registro manual.
+La validación de los campos nuevos usa Emulator Suite; las reglas ampliadas requieren publicación.
+Ver [entrega integrada](INTEGRATED_VERSION.md).
 Ver [REAL_FIREBASE_DIAGNOSTIC.md](REAL_FIREBASE_DIAGNOSTIC.md).
 
-Etapa Firestore en `feature/codex-data`: **125 pruebas JVM/locales**, **9 de reglas**
+Historial de la etapa Firestore inicial en `feature/codex-data`: **125 pruebas JVM/locales**, **9 de reglas**
 en Emulator Suite y APK debug compilado. Reglas pendientes de publicación, sin
 pruebas contra producción ni cambios de UI. Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md).
 
@@ -110,11 +114,14 @@ Los registros ficticios creados durante las pruebas de interfaz no se empaquetan
 
 ## Alcance pendiente
 
-Conexión al hardware, dispensación, generación automática de eventos futuros desde los tratamientos,
-notificaciones, planificación en segundo plano, escaneo/OCR de recetas, integración real de IA y servicios remotos.
-Crear o editar un tratamiento conserva los eventos históricos y no genera nuevas dosis automáticamente.
+Conexión al hardware, dispensación, alarmas/notificaciones del sistema, ejecución continua en segundo plano,
+escaneo/OCR e IA. La ampliación de reglas de dosis aún debe publicarse en producción.
+En la cuenta se generan los próximos 7 días y se conservan los resultados históricos al editar o desactivar;
+la demostración conserva sus eventos ficticios independientes.
 
 ## Documentación
+
+- [Versión integrada: contratos, agenda, registro manual, reglas y prueba](INTEGRATED_VERSION.md)
 
 - [Sincronización Firestore: contrato de UI, cola, reglas y publicación](FIRESTORE_SYNC.md)
 - [Presentación y selector Usuario / Cuidador](design/PRESENTATION_PROFILES.md)

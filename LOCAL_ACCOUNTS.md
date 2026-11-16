@@ -1,5 +1,10 @@
 # Etapa 2: datos locales separados por cuenta
 
+> Actualización vigente: la integración de UI, sincronización y dosis está descrita en
+> [INTEGRATED_VERSION.md](INTEGRATED_VERSION.md). Este documento conserva el contrato
+> y la validación histórica de su etapa; sus pendientes de sincronización/generación
+> y pantalla temporal fueron superados por la entrega integrada.
+
 > Registro histórico. La etapa 3 añade sincronización con Firestore manteniendo
 > las bases por UID y la demostración separada. Consulta [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md)
 > para Room v2, cola, bajas, estados compatibles de UI y reglas pendientes de publicar.

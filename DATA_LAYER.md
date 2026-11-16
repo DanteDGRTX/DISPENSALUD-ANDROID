@@ -1,5 +1,10 @@
 # Dispensalud: datos e integración
 
+> Actualización vigente: la integración de UI, sincronización y dosis está descrita en
+> [INTEGRATED_VERSION.md](INTEGRATED_VERSION.md). Este documento conserva el contrato
+> y la validación histórica de su etapa; sus pendientes de sincronización/generación
+> y pantalla temporal fueron superados por la entrega integrada.
+
 ## Estado actual: sincronización Firestore por cuenta
 
 En `feature/codex-data`, sobre el historial con `3925546`, se incorpora Firestore
