@@ -1,5 +1,10 @@
 # Referencia de Stitch
 
+Los recursos originales de marca y del PillBox Pro ya están integrados como
+recursos locales de Android. Ver [BRAND_ASSETS.md](BRAND_ASSETS.md) para nombres
+verificados, dimensiones, optimización, pantallas y validación. La referencia
+histórica de Stitch descrita a continuación se conserva.
+
 La exportación `stitch_dispensalud_smart_pill_dispenser.zip` ya estaba disponible y extraída al continuar el trabajo de Antigravity.
 Se conservan sus archivos locales en `stitch_export/` y `extracted/`; no se vuelven a extraer ni se eliminan.
 

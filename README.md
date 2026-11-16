@@ -102,6 +102,7 @@ Crear o editar un tratamiento conserva los eventos históricos y no genera nueva
 
 ## Documentación
 
+- [Logos y PillBox Pro originales: recursos locales y pantallas](design/BRAND_ASSETS.md)
 - [Datos locales separados por cuenta, sin sincronización](LOCAL_ACCOUNTS.md)
 - [Firebase Auth: configuración, pruebas y recorrido en celular](FIREBASE_AUTH.md)
 - [Contrato de datos y ViewModel](DATA_LAYER.md)
