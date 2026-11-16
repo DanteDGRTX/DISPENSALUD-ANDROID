@@ -20,14 +20,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],application=Application::class)
 class SyncMigrationTest {
-    @Test fun migrateWithoutLoss() = runBlocking {
+    @Test fun migrateV1WithoutLoss() = runBlocking { migrateWithoutLoss(1) }
+    @Test fun migrateV2WithPendingAndConflict() = runBlocking { migrateWithoutLoss(2) }
+    private suspend fun migrateWithoutLoss(version: Int) {
         val context=ApplicationProvider.getApplicationContext<Application>()
         val name="m-${UUID.randomUUID()}.db"
-        val source=File("schemas/com.dante.dispensalud.data.local.AppDatabase/1.json").takeIf { it.exists() }
-            ?: File("app/schemas/com.dante.dispensalud.data.local.AppDatabase/1.json")
+        val source=File("schemas/com.dante.dispensalud.data.local.AppDatabase/$version.json").takeIf { it.exists() }
+            ?: File("app/schemas/com.dante.dispensalud.data.local.AppDatabase/$version.json")
         val schema=JSONObject(source.readText()).getJSONObject("database")
         val helper=FrameworkSQLiteOpenHelperFactory().create(SupportSQLiteOpenHelper.Configuration.builder(context).name(name)
-            .callback(object:SupportSQLiteOpenHelper.Callback(1) {
+            .callback(object:SupportSQLiteOpenHelper.Callback(version) {
                 override fun onCreate(db:SupportSQLiteDatabase) {
                     val entities=schema.getJSONArray("entities")
                     for(i in 0 until entities.length()) {
@@ -48,17 +50,28 @@ class SyncMigrationTest {
                 execSQL("INSERT INTO dose_events VALUES ('d1','t1','p1',1760000000000,NULL,'PENDING')")
                 execSQL("INSERT INTO seed_markers VALUES ('conservar-marca',1760000000000)")
             }
+            if(version == 2) {
+                val payload=SyncCodec.patient(com.dante.dispensalud.domain.model.Patient("p1","Existente",70,null,"Notas","Contacto"))
+                helper.writableDatabase.execSQL("INSERT INTO sync_records VALUES (?,?,?,?,?,?,?,?,?,?)",arrayOf<Any>("patients","p1",payload,0,"existing-mutation",2,"server-v2",1,payload,0))
+            }
             helper.close()
-            val migrated=Room.databaseBuilder(context,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_1_2).build()
+            val migrated=Room.databaseBuilder(context,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
             try {
                 assertEquals("Existente",migrated.patientDao().find("p1")?.nombre)
                 assertFalse(requireNotNull(migrated.treatmentDao().find("t1")).activo)
                 assertEquals(1,migrated.doseDao().snapshot().size)
                 assertTrue(migrated.seedMarkerDao().exists("conservar-marca"))
-                assertTrue(migrated.syncDao().all().isEmpty())
+                if(version == 1) assertTrue(migrated.syncDao().all().isEmpty())
+                else {
+                    val saved=requireNotNull(migrated.syncDao().find("patients","p1"))
+                    assertTrue(saved.dirty);assertEquals("existing-mutation",saved.mutationId)
+                    assertNotNull(saved.conflictPayload);assertEquals(2L,saved.baseVersion)
+                }
                 val journal=SyncJournal(migrated,"A"); journal.bootstrap(); val first=migrated.syncDao().all()
                 journal.bootstrap(); assertEquals(first,migrated.syncDao().all()); assertEquals(3,first.size)
-                assertEquals(2,migrated.openHelper.readableDatabase.version)
+                assertEquals(3,migrated.openHelper.readableDatabase.version)
+                assertEquals("LEGACY",migrated.doseDao().find("d1")?.origin)
+                assertEquals(0L,migrated.treatmentDao().find("t1")?.scheduleRevision)
             } finally { migrated.close() }
         } finally { helper.close(); context.deleteDatabase(name) }
     }

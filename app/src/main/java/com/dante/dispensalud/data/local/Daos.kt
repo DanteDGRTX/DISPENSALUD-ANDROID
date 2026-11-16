@@ -44,6 +44,13 @@ interface DoseDao {
           AND id NOT IN (SELECT id FROM sync_records WHERE collection = 'doseEvents' AND deleted = 1)
           AND patientId NOT IN (SELECT id FROM sync_records WHERE collection = 'patients' AND deleted = 1)
           AND treatmentId NOT IN (SELECT id FROM sync_records WHERE collection = 'treatments' AND deleted = 1)
+          AND (estado != 'PENDING' OR origin != 'GENERATED' OR NOT EXISTS (
+            SELECT 1 FROM dose_events other
+            WHERE other.treatmentId = dose_events.treatmentId AND other.fechaHoraProgramada = dose_events.fechaHoraProgramada
+              AND other.id != dose_events.id
+              AND other.id NOT IN (SELECT id FROM sync_records WHERE collection = 'doseEvents' AND deleted = 1)
+              AND (other.estado != 'PENDING' OR other.origin != 'GENERATED' OR other.id < dose_events.id)
+          ))
           AND (:fromMillis IS NULL OR fechaHoraProgramada >= :fromMillis)
           AND (:untilMillis IS NULL OR fechaHoraProgramada < :untilMillis)
           AND (:status IS NULL OR estado = :status)

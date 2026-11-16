@@ -52,10 +52,12 @@ data class Treatment(
     val fechaInicio: LocalDate,
     val fechaFin: LocalDate? = null,
     val activo: Boolean = true,
+    val scheduleRevision: Long = 0,
 ) {
     init {
         DataConventions.validateId(id)
         DataConventions.validateId(patientId)
+        require(scheduleRevision in 0..999999999)
         DataConventions.validateDate(fechaInicio)
         fechaFin?.let(DataConventions::validateDate)
         require(medicamento.isNotBlank() && medicamento.length <= 200) { "Medicamento requerido" }
@@ -69,6 +71,8 @@ data class Treatment(
 }
 
 enum class DoseStatus { PENDING, TAKEN, LATE, MISSED }
+enum class DoseOrigin { LEGACY, GENERATED, MANUAL }
+enum class DoseRecordSource { MANUAL }
 
 data class DoseEvent(
     val id: String = DataConventions.newId(),
@@ -77,6 +81,11 @@ data class DoseEvent(
     val fechaHoraProgramada: Instant,
     val fechaHoraReal: Instant? = null,
     val estado: DoseStatus = DoseStatus.PENDING,
+    val origin: DoseOrigin = DoseOrigin.LEGACY,
+    val planKey: String = "",
+    val recordSource: DoseRecordSource? = null,
+    val recordedAt: Instant? = null,
+    val retiredByPlanKey: String? = null,
 ) {
     init {
         DataConventions.validateId(id)
@@ -84,6 +93,13 @@ data class DoseEvent(
         DataConventions.validateId(patientId)
         DataConventions.validateInstant(fechaHoraProgramada)
         fechaHoraReal?.let(DataConventions::validateInstant)
+        recordedAt?.let(DataConventions::validateInstant)
+        require(retiredByPlanKey == null || (origin == DoseOrigin.GENERATED && estado == DoseStatus.PENDING && retiredByPlanKey.matches(Regex("[a-f0-9]{64}"))))
+        require((recordSource != null) == (recordedAt != null))
+        require(recordedAt == null || !fechaHoraProgramada.isAfter(recordedAt))
+        require(recordSource == null || (estado != DoseStatus.PENDING && (fechaHoraReal == null || !fechaHoraReal.isAfter(requireNotNull(recordedAt)))))
+        require(if (origin == DoseOrigin.GENERATED) planKey.matches(Regex("[a-f0-9]{64}")) else planKey.isEmpty())
+        require(origin != DoseOrigin.GENERATED || id == DoseScheduleIdentity.eventId(treatmentId, fechaHoraProgramada, planKey))
         require((estado == DoseStatus.TAKEN || estado == DoseStatus.LATE) == (fechaHoraReal != null)) {
             "Solo las dosis tomadas o tardías deben tener una hora real"
         }

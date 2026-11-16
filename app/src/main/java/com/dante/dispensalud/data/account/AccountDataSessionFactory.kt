@@ -11,6 +11,8 @@ import com.dante.dispensalud.domain.auth.AuthSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import java.time.ZoneId
+import java.time.Clock
+import com.dante.dispensalud.domain.model.DoseGenerationPolicy
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,14 +22,16 @@ class AccountDataSessionFactory @Inject constructor(
     private val auth: AuthRepository,
     private val zone: ZoneId,
     private val syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
+    private val clock: Clock,
+    private val dosePolicy: DoseGenerationPolicy?,
 ) {
     /** Constructor compatible para pruebas de persistencia sin transporte. Hilt usa el primario. */
-    constructor(context: Context, auth: AuthRepository, zone: ZoneId) : this(context, auth, zone, null)
+    constructor(context: Context, auth: AuthRepository, zone: ZoneId) : this(context, auth, zone, null, Clock.systemUTC(), null)
     /** Llamar desde IO. Se abre y valida el esquema antes de exponer la cuenta en la UI. */
     fun open(uid: String): AccountDataSession {
         check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La cuenta no está verificada" }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, accountDatabaseName(uid))
-            .addMigrations(AppDatabase.MIGRATION_1_2).build()
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
         try {
             db.openHelper.writableDatabase
             check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La sesión cambió" }
@@ -36,8 +40,9 @@ class AccountDataSessionFactory @Inject constructor(
                 AppResult.Failure(AppError(ErrorCode.REMOTE, "La integración del dispensador aún no está disponible"))
             }
             return AccountDataSession(uid, db, auth.session,
-                RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone),
-                RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory)
+                RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone, clock),
+                RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory,
+                clock = clock, zone = zone, dosePolicy = dosePolicy)
         } catch (error: Exception) {
             db.close()
             throw error

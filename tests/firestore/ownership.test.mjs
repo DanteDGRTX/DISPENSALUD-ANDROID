@@ -2,6 +2,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, collection, getDoc, getDocs, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { createHash } from 'node:crypto';
 
 let env;
 before(async () => {
@@ -81,9 +82,56 @@ test('revisiones evitan sobrescritura obsoleta; bajas no se borran ni resucitan'
 });
 test('desactivar tratamiento conserva eventos; perfil no concede permisos', async () => {
   const a=await seed();
-  await assertSucceeds(setDoc(ref(a,'treatments','t1'),record('t1',{...treatment,activo:false},{revision:2,mutationId:'mutation-2'})));
+  await assertSucceeds(setDoc(ref(a,'treatments','t1'),record('t1',{...treatment,activo:false,scheduleRevision:1},{revision:2,mutationId:'mutation-2'})));
   await assertSucceeds(getDoc(ref(a,'doseEvents','d1')));
   for (const profile of ['Familiar','Enfermera','Administrador']) await assertFails(setDoc(ref(a,'preferences','presentation'),record('presentation',{profile},{revision:2,mutationId:'mutation-2'})));
   await assertSucceeds(setDoc(ref(a,'preferences','presentation'),record('presentation',{profile:'Cuidador'},{revision:2,mutationId:'mutation-2'})));
   await assertFails(getDoc(ref(a,'patients','p1','B')));
+});
+
+const planKey = 'a'.repeat(64);
+const generatedId = (at=dose.fechaHoraProgramada,key=planKey) => 'dose-' + createHash('sha256').update(`v1|t1|${at}|${key}`).digest('hex');
+const generated = { ...dose, origin:'GENERATED',planKey,recordSource:null,recordedAt:null };
+test('dosis generada valida metadatos completos, tipos e identidad determinista', async () => {
+  const a=await seed(); const id=generatedId();
+  await assertSucceeds(setDoc(ref(a,'doseEvents',id),record(id,generated)));
+  await assertFails(setDoc(ref(a,'doseEvents','random'),record('random',generated)));
+  for(const change of [{origin:'DEVICE'},{planKey:'123'},{recordedAt:'ahora'},{recordSource:'HARDWARE'},{recordSource:'MANUAL'}])
+    await assertFails(setDoc(ref(a,'doseEvents',id),record(id,{...generated,...change},{revision:2,mutationId:'m2'})));
+  const partial={...generated};delete partial.recordedAt;
+  await assertFails(setDoc(ref(a,'doseEvents',id),record(id,partial,{revision:2,mutationId:'m2'})));
+  await assertFails(setDoc(ref(db('B'),'doseEvents',id),record(id,generated)));
+  await assertFails(setDoc(ref(db(null),'doseEvents',id),record(id,generated)));
+});
+
+test('registro manual no admite toma ni confirmacion futuras ni reinicia un resultado', async () => {
+  const a=await seed(); const id=generatedId();
+  await setDoc(ref(a,'doseEvents',id),record(id,generated));
+  const now=Date.now()-1000;
+  const taken={...generated,estado:'LATE',fechaHoraReal:dose.fechaHoraProgramada+60000,recordSource:'MANUAL',recordedAt:now};
+  await assertSucceeds(setDoc(ref(a,'doseEvents',id),record(id,taken,{revision:2,mutationId:'m2'})));
+  for(const body of [generated,{...taken,recordedAt:Date.now()+600000},{...taken,fechaHoraReal:Date.now()+600000},{...taken,estado:'TAKEN'},{...taken,origin:'LEGACY',planKey:''}])
+    await assertFails(setDoc(ref(a,'doseEvents',id),record(id,body,{revision:3,mutationId:'m3'})));
+  await assertSucceeds(setDoc(ref(a,'doseEvents','manual-recovered'),record('manual-recovered',{...taken,origin:'MANUAL',planKey:''})));
+  const future=Date.now()+600000;const futureId=generatedId(future);
+  await assertFails(setDoc(ref(a,'doseEvents',futureId),record(futureId,{...taken,fechaHoraProgramada:future,fechaHoraReal:future+1,recordedAt:future+1})));
+});
+
+test('version de agenda crece solo al cambiar fechas, horas o actividad y no retrocede', async () => {
+  const a=await seed();
+  for(const scheduleRevision of [-1,'1',1.5,1000000000])
+    await assertFails(setDoc(ref(a,'treatments','invalid'),record('invalid',{...treatment,scheduleRevision})));
+  await assertFails(setDoc(ref(a,'treatments','t1'),record('t1',{...treatment,horarios:['09:00']},{revision:2,mutationId:'m2'})));
+  await assertSucceeds(setDoc(ref(a,'treatments','t1'),record('t1',{...treatment,horarios:['09:00'],scheduleRevision:1},{revision:2,mutationId:'m2'})));
+  await assertFails(setDoc(ref(a,'treatments','t1'),record('t1',treatment,{revision:3,mutationId:'m3'})));
+  await assertSucceeds(setDoc(ref(a,'treatments','t1'),record('t1',{...treatment,scheduleRevision:2},{revision:3,mutationId:'m3'})));
+});
+
+test('baja de pendiente conserva la agenda que lo retiró y nunca resucita', async () => {
+  const a=await seed();const id=generatedId();
+  await setDoc(ref(a,'doseEvents',id),record(id,generated));
+  await assertFails(setDoc(ref(a,'doseEvents',id),record(id,{...generated,retiredByPlanKey:planKey},{revision:2,mutationId:'m2'})));
+  await assertFails(setDoc(ref(a,'doseEvents',id),record(id,{...generated,retiredByPlanKey:123},{revision:2,mutationId:'m2',deleted:true})));
+  await assertSucceeds(setDoc(ref(a,'doseEvents',id),record(id,{...generated,retiredByPlanKey:planKey},{revision:2,mutationId:'m2',deleted:true})));
+  await assertFails(setDoc(ref(a,'doseEvents',id),record(id,generated,{revision:3,mutationId:'m3'})));
 });

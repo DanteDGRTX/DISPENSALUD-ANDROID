@@ -19,4 +19,7 @@ class PatientsViewModel @Inject constructor(private val patients: PatientReposit
         patients.create(Patient(nombre = nombre.trim(), edad = edad, contactoEmergencia = contactoEmergencia.trim(),
             foto = foto?.trim(), notas = notas.trim()))
     }
+    fun updatePatient(patient: Patient) = perform {
+        patients.update(patient.copy(nombre=patient.nombre.trim(),contactoEmergencia=patient.contactoEmergencia.trim(),notas=patient.notas.trim()))
+    }
 }

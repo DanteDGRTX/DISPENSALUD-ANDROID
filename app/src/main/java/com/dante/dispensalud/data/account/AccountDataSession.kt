@@ -8,6 +8,8 @@ import com.dante.dispensalud.domain.auth.AuthSession
 import com.dante.dispensalud.domain.model.*
 import com.dante.dispensalud.domain.repository.*
 import java.util.UUID
+import java.time.Clock
+import java.time.ZoneId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -28,6 +30,9 @@ class AccountDataSession internal constructor(
     alerts: AlertRepository,
     observerDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     syncFactory: AccountSyncFactory? = null,
+    clock: Clock = Clock.systemUTC(),
+    zone: ZoneId = DataConventions.zone,
+    dosePolicy: DoseGenerationPolicy? = null,
 ) {
     val instanceId: String = UUID.randomUUID().toString()
     private val active = MutableStateFlow(true)
@@ -35,7 +40,7 @@ class AccountDataSession internal constructor(
     private var closed = false
     private val scope = CoroutineScope(SupervisorJob() + observerDispatcher)
     private val auth = authSession
-    private val journal = SyncJournal(database, uid, syncFactory?.profiles)
+    private val journal = SyncJournal(database, uid, syncFactory?.profiles,clock,zone,dosePolicy)
     private val syncController = syncFactory?.create(uid, journal) { isActive }
     val sync: AccountSync? get() = syncController
 
@@ -83,6 +88,7 @@ class AccountDataSession internal constructor(
                     is AppResult.Success -> Unit
                 }
                 if (kind != null) journal.enqueue(kind, requireNotNull(id))
+                if (kind == SyncCollection.TREATMENTS) journal.reconcileDoses()
                 // Si cambia la sesión durante la escritura, la transacción se revierte.
                 ensureActive()
             }
@@ -105,6 +111,8 @@ class AccountDataSession internal constructor(
         override fun observeAll(filter: HistoryFilter) = observe { doses.observeAll(filter) }
         override suspend fun create(dose: DoseEvent) = write(SyncCollection.DOSES, dose.id) { doses.create(dose) }
         override suspend fun update(dose: DoseEvent) = write(SyncCollection.DOSES, dose.id) { doses.update(dose) }
+        override suspend fun recordManual(id: String, takenAt: java.time.Instant?, omitted: Boolean) =
+            write(SyncCollection.DOSES,id) { doses.recordManual(id,takenAt,omitted) }
     }
     val devices: DeviceRepository = object : DeviceRepository {
         override fun observe(patientId: String) = observe { devices.observe(patientId) }

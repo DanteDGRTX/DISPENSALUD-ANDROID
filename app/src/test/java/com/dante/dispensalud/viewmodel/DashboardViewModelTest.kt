@@ -44,6 +44,7 @@ class DashboardViewModelTest {
         val data = data(vm)
         assertEquals(Fixtures.patient, data.patient)
         assertEquals(5, data.dosisDelDia.size)
+        assertEquals(3, data.dosisDebidasDelDia)
         assertEquals(3, data.dosisDelDia.count { it.estado == DoseStatus.TAKEN })
         assertEquals(Fixtures.at(12), data.proximaDosis?.fechaHoraProgramada)
         assertEquals(85, data.dispositivo?.bateria)

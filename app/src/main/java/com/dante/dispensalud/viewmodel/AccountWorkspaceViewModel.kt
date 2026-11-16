@@ -115,6 +115,7 @@ internal class AccountViewModelFactory(
         TreatmentViewModel::class.java -> TreatmentViewModel(data.treatments)
         HistoryViewModel::class.java -> HistoryViewModel(data.doses, clock)
         AlertsViewModel::class.java -> AlertsViewModel(data.alerts)
+        DoseActionsViewModel::class.java -> DoseActionsViewModel(data.doses)
         else -> error("ViewModel de cuenta no admitido")
     } as T
 }

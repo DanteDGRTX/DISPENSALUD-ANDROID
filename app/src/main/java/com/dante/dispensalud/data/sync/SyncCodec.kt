@@ -20,10 +20,15 @@ internal object SyncCodec {
     fun treatment(t: Treatment) = JSONObject().put("patientId", t.patientId).put("medicamento", t.medicamento)
         .put("dosis", t.dosis).put("horarios", JSONArray(t.horarios.map { it.toString() }))
         .put("compartimento", t.compartimento).put("fechaInicio", t.fechaInicio.toEpochDay())
-        .put("fechaFin", t.fechaFin?.toEpochDay() ?: JSONObject.NULL).put("activo", t.activo).toString()
+        .put("fechaFin", t.fechaFin?.toEpochDay() ?: JSONObject.NULL).put("activo", t.activo)
+        .apply { if (t.scheduleRevision != 0L) put("scheduleRevision",t.scheduleRevision) }.toString()
     fun dose(d: DoseEvent) = JSONObject().put("patientId", d.patientId).put("treatmentId", d.treatmentId)
         .put("fechaHoraProgramada", d.fechaHoraProgramada.toEpochMilli())
-        .put("fechaHoraReal", d.fechaHoraReal?.toEpochMilli() ?: JSONObject.NULL).put("estado", d.estado.name).toString()
+        .put("fechaHoraReal", d.fechaHoraReal?.toEpochMilli() ?: JSONObject.NULL).put("estado", d.estado.name)
+        .apply { if(d.origin != DoseOrigin.LEGACY || d.recordSource != null) {
+            put("origin",d.origin.name); put("planKey",d.planKey)
+            put("recordSource",d.recordSource?.name ?: JSONObject.NULL); put("recordedAt",d.recordedAt?.toEpochMilli() ?: JSONObject.NULL)
+        }; if(d.retiredByPlanKey != null) put("retiredByPlanKey",d.retiredByPlanKey) }.toString()
     fun alert(a: AppAlert) = JSONObject().put("patientId", a.patientId).put("tipo", a.tipo.name)
         .put("mensaje", a.mensaje).put("fecha", a.fecha.toEpochMilli()).put("leida", a.leida).toString()
     fun profile(p: PresentationProfile) = JSONObject().put("profile", p.label).toString()
@@ -63,7 +68,16 @@ internal object SyncCodec {
             SyncCollection.ALERTS -> setOf("patientId", "tipo", "mensaje", "fecha", "leida")
             SyncCollection.PROFILE -> setOf("profile")
         }
-        require(b.keys().asSequence().toSet() == expected)
+        val optional = when(kind) {
+            SyncCollection.TREATMENTS -> setOf("scheduleRevision")
+            SyncCollection.DOSES -> setOf("origin","planKey","recordSource","recordedAt")
+            else -> emptySet()
+        }
+        val keys = b.keys().asSequence().toSet()
+        val allowed = expected + optional + if(kind == SyncCollection.DOSES) setOf("retiredByPlanKey") else emptySet()
+        require(keys.containsAll(expected) && allowed.containsAll(keys))
+        if(b.has("retiredByPlanKey")) require(b.has("origin"))
+        if(kind == SyncCollection.DOSES) require(keys.intersect(optional).isEmpty() || keys.containsAll(optional))
         when (kind) {
             SyncCollection.PATIENTS -> { require(b.isNull("foto")); toPatient(id, b) }
             SyncCollection.TREATMENTS -> { validId(b.text("patientId")); toTreatment(id, b) }
@@ -86,11 +100,16 @@ internal object SyncCodec {
                 val value = times.get(index); require(value is String && value.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")))
                 LocalTime.parse(value)
             }, b.number("compartimento").toIntExact(), LocalDate.ofEpochDay(b.number("fechaInicio")),
-            if (b.isNull("fechaFin")) null else LocalDate.ofEpochDay(b.number("fechaFin")), b.flag("activo"))
+            if (b.isNull("fechaFin")) null else LocalDate.ofEpochDay(b.number("fechaFin")), b.flag("activo"),
+            if(b.has("scheduleRevision")) b.number("scheduleRevision") else 0)
     }
     private fun toDose(id: String, b: JSONObject) = DoseEvent(id, b.text("treatmentId"), b.text("patientId"),
         Instant.ofEpochMilli(b.number("fechaHoraProgramada")), if (b.isNull("fechaHoraReal")) null else Instant.ofEpochMilli(b.number("fechaHoraReal")),
-        DoseStatus.valueOf(b.text("estado")))
+        DoseStatus.valueOf(b.text("estado")), if(b.has("origin")) DoseOrigin.valueOf(b.text("origin")) else DoseOrigin.LEGACY,
+        if(b.has("planKey")) b.text("planKey") else "",
+        if(!b.has("recordSource") || b.isNull("recordSource")) null else DoseRecordSource.valueOf(b.text("recordSource")),
+        if(!b.has("recordedAt") || b.isNull("recordedAt")) null else Instant.ofEpochMilli(b.number("recordedAt")),
+        if(b.has("retiredByPlanKey")) b.text("retiredByPlanKey") else null)
     private fun toAlert(id: String, b: JSONObject) = AppAlert(id, b.text("patientId"), AlertType.valueOf(b.text("tipo")),
         b.text("mensaje"), Instant.ofEpochMilli(b.number("fecha")), b.flag("leida"))
     private fun Long.toIntExact(): Int { require(this in Int.MIN_VALUE..Int.MAX_VALUE); return toInt() }

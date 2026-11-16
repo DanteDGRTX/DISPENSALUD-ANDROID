@@ -10,7 +10,7 @@ enum class SyncCollection(val path: String) {
 }
 enum class SyncStatus { INACTIVE, PENDING, SYNCING, SYNCED, ERROR }
 enum class SyncError { CONNECTION, AUTHENTICATION, PERMISSION, QUOTA, CONFLICT, INVALID_DATA, STORAGE }
-enum class ConflictResolution { KEEP_LOCAL, USE_REMOTE }
+enum class ConflictResolution { KEEP_LOCAL, USE_REMOTE, RECOVER_MANUAL }
 data class SyncState(
     val status: SyncStatus = SyncStatus.INACTIVE,
     val pendingCount: Int = 0,

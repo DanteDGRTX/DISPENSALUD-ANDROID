@@ -76,7 +76,7 @@ internal class AccountSyncController(
         try {
             ensureActive()
             publish { it.copy(status = SyncStatus.SYNCING, error = null) }
-            journal.db.withTransaction { ensureActive(); journal.bootstrap(); ensureActive() }
+            journal.db.withTransaction { ensureActive(); journal.bootstrap(); journal.reconcileDoses(); ensureActive() }
             val downloaded = mutableListOf<CloudDocument>()
             // Las dependencias se aplican juntas y en orden; una descarga incompleta no borra filas.
             for (kind in SyncCollection.entries) { ensureActive(); downloaded += remote.list(kind) }
@@ -84,12 +84,17 @@ internal class AccountSyncController(
                 ensureActive()
                 downloaded.sortedWith(compareBy({ it.collection.ordinal }, { it.id })).forEach { journal.accept(it) }
                 journal.reconcileProfile()
+                journal.reconcileDoses()
                 ensureActive()
             }
             val pending = journal.db.syncDao().pending().sortedWith(compareBy(
                 { row -> SyncCollection.entries.first { it.path == row.collection }.ordinal }, { it.id }))
             for (record in pending) {
                 ensureActive()
+                if(record.collection == SyncCollection.DOSES.path && !record.deleted) {
+                    val dose=(SyncCodec.value(SyncCollection.DOSES,record.id,record.payload) as SyncValue.DoseValue).value
+                    if(journal.db.syncDao().find(SyncCollection.TREATMENTS.path,dose.treatmentId)?.conflictPayload != null) continue
+                }
                 val response = remote.put(record)
                 journal.db.withTransaction { ensureActive(); journal.acknowledge(record, response); ensureActive() }
             }

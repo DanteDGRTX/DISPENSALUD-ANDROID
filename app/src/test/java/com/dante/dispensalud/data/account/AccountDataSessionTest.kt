@@ -106,6 +106,8 @@ class AccountDataSessionTest {
         denied(a.treatments.update(Fixtures.treatment))
         denied(a.doses.create(Fixtures.dose(12)))
         denied(a.doses.update(Fixtures.dose(12)))
+        denied(a.doses.recordManual(Fixtures.dose(12).id,Fixtures.at(12)))
+        denied(a.doses.recordManual(Fixtures.dose(12).id,null,true))
         denied(a.devices.save(Fixtures.device))
         denied(a.devices.refresh(Fixtures.patient.id))
         denied(a.alerts.create(FixturesAlert.value))

@@ -69,6 +69,7 @@ class DashboardViewModel @Inject constructor(
                 .sortedWith(compareBy<DoseEvent> { it.fechaHoraProgramada }.thenBy { it.id }),
             dispositivo = (deviceResult as AppResult.Success).data,
             alertasRecientes = (alertResult as AppResult.Success).data.sortedByDescending { it.fecha }.take(5),
+            dosisDebidasDelDia = allDoses.count { it.fechaHoraProgramada.atZone(zone).toLocalDate() == today && !it.fechaHoraProgramada.isAfter(now) },
         ))
     }
 

@@ -8,6 +8,8 @@ import com.dante.dispensalud.domain.AppResult
 import com.dante.dispensalud.domain.model.*
 import com.dante.dispensalud.domain.repository.*
 import java.time.ZoneId
+import java.time.Clock
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.emitAll
@@ -41,7 +43,9 @@ class RoomTreatmentRepository @Inject constructor(private val db: AppDatabase) :
         db.withTransaction {
             val existing = db.treatmentDao().find(snapshot.id) ?: missing()
             require(existing.patientId == snapshot.patientId) { "No se puede cambiar el paciente de un tratamiento" }
-            db.treatmentDao().update(snapshot.toEntity())
+            val old = existing.toDomain()
+            val revision = if (DoseScheduleIdentity.sameSchedule(old,snapshot)) old.scheduleRevision else old.scheduleRevision + 1
+            db.treatmentDao().update(snapshot.copy(scheduleRevision = revision).toEntity())
             Unit
         }
     }
@@ -51,6 +55,7 @@ class RoomTreatmentRepository @Inject constructor(private val db: AppDatabase) :
 class RoomDoseRepository @Inject constructor(
     private val db: AppDatabase,
     private val zone: ZoneId,
+    private val clock: Clock = Clock.systemUTC(),
 ) : DoseRepository {
     override fun observeAll(filter: HistoryFilter) = db.doseDao().observeAll(
         patientId = filter.patientId,
@@ -79,12 +84,29 @@ class RoomDoseRepository @Inject constructor(
         db.withTransaction {
             val existing = db.doseDao().find(snapshot.id) ?: missing()
             require(existing.patientId == snapshot.patientId && existing.treatmentId == snapshot.treatmentId &&
-                existing.fechaHoraProgramada == snapshot.fechaHoraProgramada) {
+                existing.fechaHoraProgramada == snapshot.fechaHoraProgramada && existing.origin == snapshot.origin.name && existing.planKey == snapshot.planKey) {
                 "Solo se pueden editar el estado y la hora real de una dosis"
             }
             db.doseDao().update(snapshot.toEntity())
             Unit
         }
+    }
+    override suspend fun recordManual(id: String, takenAt: java.time.Instant?, omitted: Boolean) = repositoryResult {
+        db.withTransaction {
+            val old = db.doseDao().find(id)?.toDomain() ?: missing()
+            val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
+            require(old.estado == DoseStatus.PENDING) { "Esta dosis ya tiene un registro; vuelve a consultar" }
+            require(!old.fechaHoraProgramada.isAfter(now)) { "No se puede confirmar una dosis futura" }
+            require(db.syncDao().find("doseEvents",id)?.deleted != true && db.syncDao().find("patients",old.patientId)?.deleted != true &&
+                db.syncDao().find("treatments",old.treatmentId)?.deleted != true) { "El registro ya fue dado de baja" }
+            require(if(omitted) takenAt == null else takenAt != null && !takenAt.isAfter(now)) { "La hora real debe existir y no puede estar en el futuro" }
+            require(db.doseDao().snapshot().none { it.id != id && it.treatmentId == old.treatmentId &&
+                it.fechaHoraProgramada == old.fechaHoraProgramada && it.estado != com.dante.dispensalud.data.local.StoredDoseStatus.PENDING &&
+                db.syncDao().find("doseEvents",it.id)?.deleted != true }) { "Ya existe un resultado para esta ocurrencia" }
+            val status = if(omitted) DoseStatus.MISSED else if(requireNotNull(takenAt).isAfter(old.fechaHoraProgramada)) DoseStatus.LATE else DoseStatus.TAKEN
+            db.doseDao().update(old.copy(estado=status,fechaHoraReal=takenAt,recordSource=DoseRecordSource.MANUAL,recordedAt=now).toEntity())
+        }
+        Unit
     }
 }
 

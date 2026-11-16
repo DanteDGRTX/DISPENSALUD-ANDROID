@@ -5,12 +5,17 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.dante.dispensalud.data.local.AppDatabase
+import com.dante.dispensalud.data.local.StoredDoseStatus
 import com.dante.dispensalud.data.mapper.*
 import com.dante.dispensalud.domain.auth.*
 import com.dante.dispensalud.domain.model.*
 import com.dante.dispensalud.domain.sync.*
 import com.dante.dispensalud.viewmodel.Fixtures
 import java.time.Clock
+import com.dante.dispensalud.viewmodel.MutableClock
+import com.dante.dispensalud.data.repository.RoomDoseRepository
+import com.dante.dispensalud.data.repository.RoomTreatmentRepository
+import com.dante.dispensalud.domain.AppResult
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -39,7 +44,7 @@ class FirestoreEmulatorTest {
         val databases=(1..2).map { Room.inMemoryDatabaseBuilder(context,AppDatabase::class.java).build() }
         val uid="jvm-${UUID.randomUUID()}"
         val client=OkHttpClient.Builder().retryOnConnectionFailure(false).build()
-        val clock=Clock.systemUTC()
+        val clock=MutableClock(Fixtures.at(11,30))
         fun remote(pathUid:String,tokenUid:String=pathUid)=FirestoreRestTransport(pathUid,project,object:SyncTokens {
             override fun checkActive()=Unit
             override suspend fun token(forceRefresh:Boolean):String {
@@ -52,17 +57,54 @@ class FirestoreEmulatorTest {
             }
         },client,endpoint)
         val controllers=databases.map { database ->
-            AccountSyncController(uid,SyncJournal(database,uid),remote(uid),{ true },MutableStateFlow(false),null,clock)
+            AccountSyncController(uid,SyncJournal(database,uid,clock=clock,policy=DoseGenerationPolicy()),remote(uid),{ true },MutableStateFlow(false),null,clock)
         }
         try {
             val a=databases[0]; val b=databases[1]
             a.patientDao().insert(Fixtures.patient.toEntity()); a.treatmentDao().insert(Fixtures.treatment.toEntity())
             a.doseDao().insert(Fixtures.dose(8).toEntity())
             a.alertDao().insert(AppAlert("alert-1",Fixtures.patient.id,AlertType.STOCK_BAJO,"Prueba local",Fixtures.at(8)).toEntity())
+            b.patientDao().insert(Fixtures.patient.toEntity()); b.treatmentDao().insert(Fixtures.treatment.toEntity())
+            for(local in databases) local.withTransaction { SyncJournal(local,uid,clock=clock,policy=DoseGenerationPolicy()).reconcileDoses() }
+            val generatedA=a.doseDao().snapshot().filter { it.origin == "GENERATED" }.map { it.id }.toSet()
+            assertEquals(generatedA,b.doseDao().snapshot().map { it.id }.toSet())
             controllers[0].synchronizeOnce(); assertEquals(SyncStatus.SYNCED,controllers[0].state.value.status)
             controllers[1].synchronizeOnce(); assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
             assertEquals(Fixtures.patient,b.patientDao().find(Fixtures.patient.id)?.toDomain())
-            assertEquals(1,b.doseDao().snapshot().size)
+            assertEquals(36,b.doseDao().snapshot().size)
+            assertTrue(b.syncDao().pending().isEmpty())
+            clock.current=Fixtures.at(12,5)
+            val due=a.doseDao().snapshot().single { it.origin == "GENERATED" && it.fechaHoraProgramada==Fixtures.at(12) }
+            a.withTransaction {
+                assertTrue(RoomDoseRepository(a,Fixtures.zone,clock).recordManual(due.id,Fixtures.at(12,1)) is AppResult.Success)
+                SyncJournal(a,uid).enqueue(SyncCollection.DOSES,due.id)
+            }
+            controllers[0].synchronizeOnce();controllers[1].synchronizeOnce()
+            assertEquals(DoseRecordSource.MANUAL,b.doseDao().find(due.id)?.toDomain()?.recordSource)
+            assertEquals(StoredDoseStatus.LATE,b.doseDao().find(due.id)?.estado)
+            b.withTransaction {
+                assertTrue(RoomDoseRepository(b,Fixtures.zone,clock).recordManual("dose-8",null,true) is AppResult.Success)
+                SyncJournal(b,uid).enqueue(SyncCollection.DOSES,"dose-8")
+            }
+            controllers[1].synchronizeOnce();controllers[0].synchronizeOnce()
+            assertEquals(StoredDoseStatus.MISSED,a.doseDao().find("dose-8")?.estado)
+            suspend fun schedule(database:AppDatabase,hour:Int)=database.withTransaction {
+                RoomTreatmentRepository(database).update(Fixtures.treatment.copy(horarios=listOf(java.time.LocalTime.of(hour,0))))
+                SyncJournal(database,uid).enqueue(SyncCollection.TREATMENTS,Fixtures.treatment.id)
+            }
+            schedule(a,18);controllers[0].synchronizeOnce();schedule(b,19);controllers[1].synchronizeOnce()
+            assertEquals(SyncError.CONFLICT,controllers[1].state.value.error)
+            assertTrue(controllers[1].resolve(SyncCollection.TREATMENTS,Fixtures.treatment.id,ConflictResolution.KEEP_LOCAL) is AppResult.Success)
+            controllers[1].synchronizeOnce();controllers[0].synchronizeOnce();controllers[1].synchronizeOnce()
+            assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
+            assertEquals(2L,a.treatmentDao().find(Fixtures.treatment.id)?.scheduleRevision)
+            a.withTransaction {
+                RoomTreatmentRepository(a).update(Fixtures.treatment.copy(activo=false))
+                SyncJournal(a,uid).enqueue(SyncCollection.TREATMENTS,Fixtures.treatment.id)
+            }
+            controllers[0].synchronizeOnce();controllers[1].synchronizeOnce()
+            assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
+            assertEquals(2,b.doseDao().observeAll(null,null,null,null).first().size)
             assertTrue(remote("other-$uid").list(SyncCollection.PATIENTS).isEmpty())
             val denied=runCatching { remote(uid,"other-$uid").list(SyncCollection.PATIENTS) }.exceptionOrNull()
             assertEquals(SyncError.PERMISSION,(denied as SyncProblem).reason)

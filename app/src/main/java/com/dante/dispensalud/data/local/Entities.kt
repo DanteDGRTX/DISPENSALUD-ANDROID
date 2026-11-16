@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -39,6 +40,7 @@ data class TreatmentEntity(
     val fechaInicio: LocalDate,
     val fechaFin: LocalDate?,
     val activo: Boolean,
+    @ColumnInfo(defaultValue = "0") val scheduleRevision: Long = 0,
 )
 
 @Entity(
@@ -51,7 +53,7 @@ data class TreatmentEntity(
     indices = [
         Index(value = ["treatmentId", "patientId"]),
         Index(value = ["patientId", "fechaHoraProgramada"]),
-        Index(value = ["treatmentId", "fechaHoraProgramada"], unique = true),
+        Index(value = ["treatmentId", "fechaHoraProgramada", "planKey"], unique = true),
         Index(value = ["estado", "fechaHoraProgramada"]),
     ],
 )
@@ -62,6 +64,11 @@ data class DoseEventEntity(
     val fechaHoraProgramada: Instant,
     val fechaHoraReal: Instant?,
     val estado: StoredDoseStatus,
+    @ColumnInfo(defaultValue = "'LEGACY'") val origin: String = "LEGACY",
+    @ColumnInfo(defaultValue = "''") val planKey: String = "",
+    val recordSource: String? = null,
+    val recordedAt: Instant? = null,
+    val retiredByPlanKey: String? = null,
 )
 
 @Entity(

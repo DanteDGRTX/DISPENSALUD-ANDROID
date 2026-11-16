@@ -6,6 +6,7 @@ data class DashboardData(
     val dosisDelDia: List<DoseEvent>,
     val dispositivo: DeviceStatus?,
     val alertasRecientes: List<AppAlert>,
+    val dosisDebidasDelDia: Int = dosisDelDia.size,
 )
 
 data class Adherence(

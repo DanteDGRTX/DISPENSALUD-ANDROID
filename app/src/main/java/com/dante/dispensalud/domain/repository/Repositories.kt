@@ -20,6 +20,8 @@ interface DoseRepository {
     fun observeAll(filter: HistoryFilter = HistoryFilter()): Flow<AppResult<List<DoseEvent>>>
     suspend fun create(dose: DoseEvent): AppResult<Unit>
     suspend fun update(dose: DoseEvent): AppResult<Unit>
+    suspend fun recordManual(id: String, takenAt: java.time.Instant?, omitted: Boolean = false): AppResult<Unit> =
+        AppResult.Failure(com.dante.dispensalud.domain.AppError(com.dante.dispensalud.domain.ErrorCode.REMOTE, "Registro manual no disponible en esta fuente"))
 }
 
 interface DeviceRepository {

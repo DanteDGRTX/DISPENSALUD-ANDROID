@@ -34,7 +34,7 @@ class SyncEngineTest {
     private val cloud = MemoryCloud()
     private val clock = Clock.fixed(Fixtures.at(11), Fixtures.zone)
     private fun db(file: String = "s-${UUID.randomUUID()}.db"): AppDatabase = Room.databaseBuilder(context,AppDatabase::class.java,file)
-        .addMigrations(AppDatabase.MIGRATION_1_2).build().also { databases += it; files += file }
+        .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build().also { databases += it; files += file }
     private fun engine(db: AppDatabase, profiles: ProfilePreferences? = null, allowed: () -> Boolean = { true }): AccountSyncController =
         AccountSyncController("A",SyncJournal(db,"A",profiles),cloud,allowed,foreground,profiles,clock).also { controllers += it }
     private suspend fun edit(db: AppDatabase, name: String) = db.withTransaction {
@@ -176,7 +176,7 @@ private class MemoryProfiles(var value: PresentationProfile? = null) : ProfilePr
     override fun read(uid: String)=value
     override fun save(uid: String,profile: PresentationProfile) { value=profile }
 }
-private class MemoryCloud : FirestoreTransport {
+internal class MemoryCloud : FirestoreTransport {
     val documents=mutableMapOf<Pair<SyncCollection,String>,CloudDocument>()
     var writes=0; var lists=0; var offline=false; var loseAcknowledgment=false
     var afterPut: (suspend () -> Unit)?=null

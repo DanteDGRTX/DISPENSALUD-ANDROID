@@ -6,10 +6,19 @@ import com.dante.dispensalud.domain.auth.ProfilePreferences
 import com.dante.dispensalud.domain.sync.*
 import java.util.UUID
 import org.json.JSONObject
+import com.dante.dispensalud.data.repository.DosePlanner
+import com.dante.dispensalud.domain.model.*
+import java.time.Clock
+import java.time.ZoneId
+import com.dante.dispensalud.data.mapper.toEntity
+import com.dante.dispensalud.data.mapper.toDomain
 
 /** La mutación y su cola se confirman en la misma transacción Room de la cuenta. */
-internal class SyncJournal(val db: AppDatabase, private val uid: String, private val profiles: ProfilePreferences? = null) {
+internal class SyncJournal(val db: AppDatabase, private val uid: String, private val profiles: ProfilePreferences? = null,
+    clock: Clock = Clock.systemUTC(), zone: ZoneId = DataConventions.zone, policy: DoseGenerationPolicy? = null) {
     private val dao get() = db.syncDao()
+    private val planner = policy?.let { DosePlanner(db,clock,zone,it) { id,deleted -> enqueue(SyncCollection.DOSES,id,deleted) } }
+    suspend fun reconcileDoses() { planner?.reconcile() }
 
     suspend fun bootstrap() = db.withTransaction {
         require(!db.seedMarkerDao().exists("demo-v1")) { "No se sincroniza una base de demostración" }
@@ -27,6 +36,13 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
         val old = dao.find(kind.path, id)
         if (deleted && old?.deleted == true) return
         require(deleted || old?.deleted != true) { "Una baja no puede resucitarse" }
+        if(deleted && kind == SyncCollection.DOSES) {
+            val dose=requireNotNull(db.doseDao().find(id)).toDomain()
+            if(dose.origin == DoseOrigin.GENERATED && dose.estado == DoseStatus.PENDING) {
+                val treatment=requireNotNull(db.treatmentDao().find(dose.treatmentId)).toDomain()
+                db.doseDao().update(dose.copy(retiredByPlanKey=DoseScheduleIdentity.planKey(treatment)).toEntity())
+            }
+        }
         val payload = SyncCodec.snapshot(db, kind, id)
         record(kind, id, payload, deleted)
     }
@@ -55,6 +71,16 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
         if (old != null && remote.version < old.baseVersion) return
         require(old?.deleted != true || old.dirty || remote.deleted) { "Baja remota incoherente" }
         if (old?.dirty == true) {
+            if(remote.collection == SyncCollection.DOSES) {
+                val localDose=(SyncCodec.value(remote.collection,remote.id,old.payload) as SyncValue.DoseValue).value
+                val remoteDose=(SyncCodec.value(remote.collection,remote.id,remote.payload) as SyncValue.DoseValue).value
+                if(localDose.origin == DoseOrigin.GENERATED && localDose.estado == DoseStatus.PENDING &&
+                    (remote.deleted || (old.baseVersion == 0L && remoteDose.estado != DoseStatus.PENDING))) {
+                    SyncCodec.apply(db,remote.collection,remote.id,remote.payload)
+                    dao.put(SyncRecord(remote.collection.path,remote.id,remote.payload,remote.deleted,remote.mutationId,remote.version,remote.updateTime,false))
+                    return
+                }
+            }
             if (old.mutationId == remote.mutationId || (old.deleted && remote.deleted) || (old.payload == remote.payload && old.deleted == remote.deleted)) {
                 dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime, mutationId = remote.mutationId, dirty = false,
                     conflictPayload = null, conflictDeleted = false))
@@ -63,7 +89,13 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
                 dao.put(old.copy(deleted = true, dirty = false, baseVersion = remote.version, updateTime = remote.updateTime,
                     conflictPayload = remote.payload, conflictDeleted = true))
             } else if (old.deleted) {
-                dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime))
+                // La cancelación de un pendiente nunca elimina un resultado ya confirmado en otro teléfono.
+                val confirmed = remote.collection == SyncCollection.DOSES &&
+                    (SyncCodec.value(remote.collection,remote.id,remote.payload) as SyncValue.DoseValue).value.estado != DoseStatus.PENDING
+                if (confirmed) {
+                    SyncCodec.apply(db,remote.collection,remote.id,remote.payload)
+                    dao.put(SyncRecord(remote.collection.path,remote.id,remote.payload,false,remote.mutationId,remote.version,remote.updateTime,false))
+                } else dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime))
             } else if (remote.version > old.baseVersion) {
                 dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime,
                     conflictPayload = remote.payload, conflictDeleted = false))
@@ -96,9 +128,33 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
     suspend fun resolve(kind: SyncCollection, id: String, resolution: ConflictResolution) = db.withTransaction {
         val row = requireNotNull(dao.find(kind.path, id)); val remote = requireNotNull(row.conflictPayload)
         when (resolution) {
+            ConflictResolution.RECOVER_MANUAL -> {
+                require(kind == SyncCollection.DOSES && row.conflictDeleted)
+                val local = (SyncCodec.value(kind,id,row.payload) as SyncValue.DoseValue).value
+                require(local.origin == DoseOrigin.GENERATED && local.recordSource == DoseRecordSource.MANUAL && local.estado != DoseStatus.PENDING)
+                require(dao.find("patients",local.patientId)?.deleted != true && dao.find("treatments",local.treatmentId)?.deleted != true) {
+                    "No se puede recuperar un resultado de un paciente o tratamiento dado de baja"
+                }
+                val recoveredId="manual-"+DoseScheduleIdentity.hash("$id|${row.mutationId}")
+                require(db.doseDao().snapshot().none { it.id != id && it.treatmentId == local.treatmentId &&
+                    it.fechaHoraProgramada == local.fechaHoraProgramada && it.planKey.isEmpty() }) { "Ya existe un registro manual o heredado para esta ocurrencia" }
+                val recovered=local.copy(id=recoveredId,origin=DoseOrigin.MANUAL,planKey="",retiredByPlanKey=null)
+                db.doseDao().insert(recovered.toEntity())
+                enqueue(kind,recoveredId)
+                SyncCodec.apply(db,kind,id,remote)
+                dao.put(row.copy(payload=remote,deleted=true,dirty=false,conflictPayload=null,conflictDeleted=false))
+            }
             ConflictResolution.KEEP_LOCAL -> {
                 require(!row.conflictDeleted) { "Una baja remota no puede resucitarse" }
-                dao.put(row.copy(mutationId = UUID.randomUUID().toString(), dirty = true, conflictPayload = null))
+                var payload=row.payload
+                if(kind == SyncCollection.TREATMENTS) {
+                    val local=(SyncCodec.value(kind,id,payload) as SyncValue.TreatmentValue).value
+                    val server=(SyncCodec.value(kind,id,remote) as SyncValue.TreatmentValue).value
+                    val revision=server.scheduleRevision + if(DoseScheduleIdentity.sameSchedule(local,server)) 0 else 1
+                    val rebased=local.copy(scheduleRevision=revision)
+                    db.treatmentDao().update(rebased.toEntity());payload=SyncCodec.treatment(rebased)
+                }
+                dao.put(row.copy(payload=payload,mutationId = UUID.randomUUID().toString(), dirty = true, conflictPayload = null))
             }
             ConflictResolution.USE_REMOTE -> {
                 SyncCodec.apply(db, kind, id, remote)
