@@ -94,7 +94,15 @@ build/cache y usa adb reverse temporal. Los resultados y captura ficticia están
 en `build/photos-cross/`, excluido de Git. Se preserva el FirebaseApp predeterminado
 y se usan FirebaseApp con nombre y proyecto demo en la prueba.
 
-Pendiente remoto: desplegar backend nuevo autorizado, verificar API key backend,
-dominios, Python 3.14.4/Gunicorn/Pillow/crypto reales en Ubuntu y cuenta real de
-Android. El APK solo podrá compartir en app/www cuando esa API esté instalada;
-esta entrega no activa infraestructura ni modifica certificados/servicios.
+## Confirmación posterior y publicación privada
+
+El 16 de noviembre de 2026 el usuario confirmó que instaló la última versión de
+fotos privadas en AWS y probó manualmente Android ↔ web con resultado correcto.
+Web definitiva: https://www.dispensalud.site. Esa confirmación no sustituye los
+informes locales ni constituye una medición nueva del servidor por este agente.
+La publicación GitHub no conecta con AWS ni cambia Firebase, certificados o servicios.
+
+Contrato completo en el repositorio web personal privado:
+[FOTOS_PRIVADAS_CONTRATO.md](https://github.com/DanteDGRTX/DISPENSALUD-WEB/blob/feature/firebase-web/docs/FOTOS_PRIVADAS_CONTRATO.md).
+Instalación Android, actualización sin borrar URI locales, reversión y procedencia
+del APK en [PUBLICACION_PRIVADA.md](PUBLICACION_PRIVADA.md).
