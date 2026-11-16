@@ -75,6 +75,11 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 ## Validación del prototipo
 
+Validación real del 16 de noviembre en Pixel_10_Pro_XL: descarga, envío,
+edición remota, recuperación offline sin duplicados y reapertura correctos.
+Los avisos estáticos de UI y la generación de dosis siguen pendientes.
+Ver [REAL_FIREBASE_DIAGNOSTIC.md](REAL_FIREBASE_DIAGNOSTIC.md).
+
 Etapa Firestore en `feature/codex-data`: **125 pruebas JVM/locales**, **9 de reglas**
 en Emulator Suite y APK debug compilado. Reglas pendientes de publicación, sin
 pruebas contra producción ni cambios de UI. Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md).

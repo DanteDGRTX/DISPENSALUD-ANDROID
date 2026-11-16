@@ -1,5 +1,11 @@
 # Sincronización por cuenta: contrato y publicación
 
+> Actualización del 16 de noviembre de 2026: se comprobó acceso, lectura,
+> escritura, recuperación offline y persistencia contra Firestore real en Pixel
+> con la cuenta del usuario. Ver [REAL_FIREBASE_DIAGNOSTIC.md](REAL_FIREBASE_DIAGNOSTIC.md).
+> No se modificaron reglas desde esta ejecución. Las notas de publicación y
+> ausencia de pruebas reales de abajo conservan el estado de la entrega inicial.
+
 Implementada en `D:\dispensalud-codex`, rama `feature/codex-data`, sobre un
 historial que incluye `3925546`. Git estaba limpio al comenzar. Se comprobó
 `app/google-services.json`: proyecto **dispensalud-130f5**, aplicación Android
