@@ -1,5 +1,9 @@
 # Etapa 2: datos locales separados por cuenta
 
+> Registro histórico. La etapa 3 añade sincronización con Firestore manteniendo
+> las bases por UID y la demostración separada. Consulta [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md)
+> para Room v2, cola, bajas, estados compatibles de UI y reglas pendientes de publicar.
+
 Alcance elegido por el usuario el 15 de noviembre de 2026: aislamiento local por
 cuenta, **sin sincronización con Firestore**. Se conserva `feature/antigravity-ui`,
 el historial y la barra curva. No se fusiona `master`.

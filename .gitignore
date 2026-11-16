@@ -1,6 +1,10 @@
 *.iml
 .gradle
 .kotlin/
+node_modules/
+/.npm-cache/
+/.firebase/
+*-debug.log
 /local.properties
 /.idea/caches
 /.idea/libraries

@@ -1,0 +1,86 @@
+package com.dante.dispensalud.data.sync
+
+import android.app.Application
+import androidx.room.Room
+import androidx.room.withTransaction
+import androidx.test.core.app.ApplicationProvider
+import com.dante.dispensalud.data.local.AppDatabase
+import com.dante.dispensalud.data.mapper.*
+import com.dante.dispensalud.domain.auth.*
+import com.dante.dispensalud.domain.model.*
+import com.dante.dispensalud.domain.sync.*
+import com.dante.dispensalud.viewmodel.Fixtures
+import java.time.Clock
+import java.util.Base64
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Integración real con Emulator Suite, nunca con el proyecto de producción. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35],application=Application::class)
+class FirestoreEmulatorTest {
+    @Test fun twoDevicesAndOwners() = runBlocking {
+        val host=System.getenv("FIRESTORE_EMULATOR_HOST")
+        assumeTrue("Ejecutar dentro de firebase emulators:exec", host?.startsWith("127.0.0.1:")==true)
+        val endpoint="http://$host/".toHttpUrl()
+        require(endpoint.host=="127.0.0.1")
+        val project="demo-dispensalud-sync"
+        val context=ApplicationProvider.getApplicationContext<Application>()
+        val databases=(1..2).map { Room.inMemoryDatabaseBuilder(context,AppDatabase::class.java).build() }
+        val uid="jvm-${UUID.randomUUID()}"
+        val client=OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+        val clock=Clock.systemUTC()
+        fun remote(pathUid:String,tokenUid:String=pathUid)=FirestoreRestTransport(pathUid,project,object:SyncTokens {
+            override fun checkActive()=Unit
+            override suspend fun token(forceRefresh:Boolean):String {
+                val now=System.currentTimeMillis()/1000
+                fun part(json:JSONObject)=Base64.getUrlEncoder().withoutPadding().encodeToString(json.toString().toByteArray(Charsets.UTF_8))
+                val claims=JSONObject().put("sub",tokenUid).put("user_id",tokenUid).put("aud",project)
+                    .put("iss","https://securetoken.google.com/$project").put("iat",now).put("auth_time",now).put("exp",now+3600)
+                    .put("email_verified",true).put("firebase",JSONObject().put("sign_in_provider","custom"))
+                return part(JSONObject().put("alg","none").put("typ","JWT"))+"."+part(claims)+"."
+            }
+        },client,endpoint)
+        val controllers=databases.map { database ->
+            AccountSyncController(uid,SyncJournal(database,uid),remote(uid),{ true },MutableStateFlow(false),null,clock)
+        }
+        try {
+            val a=databases[0]; val b=databases[1]
+            a.patientDao().insert(Fixtures.patient.toEntity()); a.treatmentDao().insert(Fixtures.treatment.toEntity())
+            a.doseDao().insert(Fixtures.dose(8).toEntity())
+            a.alertDao().insert(AppAlert("alert-1",Fixtures.patient.id,AlertType.STOCK_BAJO,"Prueba local",Fixtures.at(8)).toEntity())
+            controllers[0].synchronizeOnce(); assertEquals(SyncStatus.SYNCED,controllers[0].state.value.status)
+            controllers[1].synchronizeOnce(); assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
+            assertEquals(Fixtures.patient,b.patientDao().find(Fixtures.patient.id)?.toDomain())
+            assertEquals(1,b.doseDao().snapshot().size)
+            assertTrue(remote("other-$uid").list(SyncCollection.PATIENTS).isEmpty())
+            val denied=runCatching { remote(uid,"other-$uid").list(SyncCollection.PATIENTS) }.exceptionOrNull()
+            assertEquals(SyncError.PERMISSION,(denied as SyncProblem).reason)
+            suspend fun edit(database:AppDatabase,name:String)=database.withTransaction {
+                database.patientDao().update(Fixtures.patient.copy(nombre=name).toEntity()); SyncJournal(database,uid).enqueue(SyncCollection.PATIENTS,Fixtures.patient.id)
+            }
+            edit(a,"Equipo uno"); controllers[0].synchronizeOnce(); edit(b,"Equipo dos"); controllers[1].synchronizeOnce()
+            assertEquals(SyncError.CONFLICT,controllers[1].state.value.error)
+            controllers[1].resolve(SyncCollection.PATIENTS,Fixtures.patient.id,ConflictResolution.KEEP_LOCAL)
+            controllers[1].synchronizeOnce(); controllers[0].synchronizeOnce()
+            assertEquals("Equipo dos",a.patientDao().find(Fixtures.patient.id)?.nombre)
+            controllers[0].delete(SyncCollection.PATIENTS,Fixtures.patient.id); controllers[0].synchronizeOnce(); controllers[1].synchronizeOnce()
+            assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
+            assertTrue(b.patientDao().observeAll().first().isEmpty()); assertTrue(b.doseDao().observeAll(null,null,null,null).first().isEmpty())
+            assertTrue(remote(uid).list(SyncCollection.PATIENTS).single().deleted)
+        } finally {
+            controllers.forEach { it.stop() }; controllers.forEach { it.awaitStopped() }; databases.forEach { it.close() }
+            client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
+        }
+    }
+}

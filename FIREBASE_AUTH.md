@@ -1,5 +1,8 @@
 # Firebase: configuración y autenticación, etapa 1
 
+> La etapa 3 conecta datos mediante Firestore sin cambiar estas operaciones de
+> identidad ni requerir Firestore para autenticar. Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md).
+
 > Registro histórico de la etapa 1. La etapa 2, elegida por el usuario, ya habilita
 > datos locales aislados por cuenta y sustituye la pantalla temporal por el panel
 > propio de cada UID. No añade sincronización. Ver [LOCAL_ACCOUNTS.md](LOCAL_ACCOUNTS.md).

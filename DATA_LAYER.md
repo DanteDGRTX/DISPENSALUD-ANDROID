@@ -1,5 +1,15 @@
 # Dispensalud: datos e integración
 
+## Estado actual: sincronización Firestore por cuenta
+
+En `feature/codex-data`, sobre el historial con `3925546`, se incorpora Firestore
+por UID con Room v2, outbox transaccional, bajas lógicas, conflictos y reintentos
+solo en primer plano. Se mantienen las firmas de repositorios/ViewModels y el
+aislamiento de la demo. No se modifica UI ni se integra otra rama.
+Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md) para el contrato aditivo de UI,
+reglas/índices, estrategia, publicación pendiente y pruebas. Las secciones de
+etapas 1/2 siguientes conservan su alcance histórico sin sincronización.
+
 ## Estado actual: aislamiento local por cuenta
 
 El 15 de noviembre de 2026 se implementa la etapa 2 elegida por el usuario:

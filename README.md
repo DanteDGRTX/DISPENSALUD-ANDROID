@@ -75,6 +75,10 @@ Los resultados de pruebas están en `app/build/reports/`.
 
 ## Validación del prototipo
 
+Etapa Firestore en `feature/codex-data`: **125 pruebas JVM/locales**, **9 de reglas**
+en Emulator Suite y APK debug compilado. Reglas pendientes de publicación, sin
+pruebas contra producción ni cambios de UI. Ver [FIRESTORE_SYNC.md](FIRESTORE_SYNC.md).
+
 Presentación y perfiles actualizados: **105 pruebas unitarias**, **9 instrumentadas**
 y compilación debug correctas. Se repiten las tres pruebas visuales afectadas,
 también a 320 dp con fuente al 200 %. El APK quedó instalado y abierto en Small_Phone
@@ -107,6 +111,7 @@ Crear o editar un tratamiento conserva los eventos históricos y no genera nueva
 
 ## Documentación
 
+- [Sincronización Firestore: contrato de UI, cola, reglas y publicación](FIRESTORE_SYNC.md)
 - [Presentación y selector Usuario / Cuidador](design/PRESENTATION_PROFILES.md)
 - [Logos y PillBox Pro originales: recursos locales y pantallas](design/BRAND_ASSETS.md)
 - [Datos locales separados por cuenta, sin sincronización](LOCAL_ACCOUNTS.md)
