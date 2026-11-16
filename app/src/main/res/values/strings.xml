@@ -1,4 +1,9 @@
 <resources>
+    <string name="brand_dispensalud">Logo de Dispensalud</string>
+    <string name="brand_tecsup">TECSUP, Pasión por la Tecnología</string>
+    <string name="brand_pillbox_reference">PillBox Pro blanco con carrusel azul, imagen de referencia</string>
+    <string name="brand_reference_caption">Imagen de referencia</string>
+    <string name="device_not_linked">Sin dispositivo vinculado</string>
     <string name="app_name">Dispensalud</string>
     <string name="state_loading">Cargando datos</string>
     <string name="state_error_title">No pudimos cargar los datos</string>

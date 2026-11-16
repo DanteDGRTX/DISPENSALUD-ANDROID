@@ -1,0 +1,77 @@
+{
+  "pillbox_pro": {
+    "original_name": "PillBox Pro blanco con carrusel azul.png",
+    "original_size": [
+      1536,
+      1024
+    ],
+    "original_bytes": 1526235,
+    "original_sha256": "7d4384e38ca771eebc14c1044c2bcd97626ddfca9118b9d37b15c608987b225c",
+    "original_alpha": [
+      0,
+      254
+    ],
+    "crop_bounds": [
+      351,
+      54,
+      1160,
+      984
+    ],
+    "output": "app/src/main/res/drawable-nodpi/pillbox_pro.webp",
+    "output_size": [
+      779,
+      896
+    ],
+    "output_bytes": 605202
+  },
+  "brand_tecsup": {
+    "original_name": "TECSUO_LOGO-removebg-preview.png",
+    "original_size": [
+      727,
+      343
+    ],
+    "original_bytes": 100930,
+    "original_sha256": "f97e01d91b69d19a17a96d2c9abaa82ceb46b9587a63b035bdde089d3e72e0eb",
+    "original_alpha": [
+      0,
+      255
+    ],
+    "crop_bounds": [
+      6,
+      68,
+      713,
+      281
+    ],
+    "output": "app/src/main/res/drawable-nodpi/brand_tecsup.webp",
+    "output_size": [
+      707,
+      213
+    ],
+    "output_bytes": 55406
+  },
+  "brand_dispensalud": {
+    "original_name": "LOGO DISOENSALID.png",
+    "original_size": [
+      281,
+      246
+    ],
+    "original_bytes": 15100,
+    "original_sha256": "27db1c5b1fff907ff26f429385b71d56a34ddf40a311ddd923570008f7b22efb",
+    "original_alpha": [
+      255,
+      255
+    ],
+    "crop_bounds": [
+      0,
+      0,
+      281,
+      246
+    ],
+    "output": "app/src/main/res/drawable-nodpi/brand_dispensalud.webp",
+    "output_size": [
+      281,
+      246
+    ],
+    "output_bytes": 8722
+  }
+}
