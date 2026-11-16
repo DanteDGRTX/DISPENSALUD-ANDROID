@@ -37,7 +37,7 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
                     val patient = currentPatients.data.find { it.id == patientId }
                     if (patient == null) EmptyState("Paciente no disponible", "Vuelve a la lista de pacientes.")
                     else DsCard {
-                        PatientAvatar(patient.nombre, patient.foto, size = 64.dp)
+                        PatientAvatar(patient.nombre, patient.foto, size = 64.dp, subject = "patient:${patient.id}")
                         Text(patient.nombre, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
                         Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
                         Text("Contacto de emergencia", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))

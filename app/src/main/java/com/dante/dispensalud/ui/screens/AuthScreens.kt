@@ -115,6 +115,7 @@ fun AuthScreen(
                         is AuthSession.Verified -> {
                             GlowIcon(Icons.Outlined.VerifiedUser, size = 72.dp)
                             AuthHeading("Tu cuenta")
+                            PrivatePhotoControls("profile", session.user.name)
                             DsCard {
                                 if (session.user.name.isNotBlank()) Text(session.user.name, style = MaterialTheme.typography.titleLarge)
                                 Text(session.user.email, color = DispensaludColors.TextSecondary, modifier = Modifier.fillMaxWidth())

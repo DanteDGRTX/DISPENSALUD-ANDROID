@@ -38,8 +38,17 @@ google-services*.json
 *.jks
 *.keystore
 *.pem
+*.ppk
 *.p12
 *.pfx
 *.key
 .env
 .env.*
+!.env.example
+*.log
+*.sqlite3-journal
+*.db-journal
+.aws/
+credentials/
+secrets/
+*.tar.gz

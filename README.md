@@ -5,9 +5,12 @@ Interfaz en español con Kotlin, Jetpack Compose y Material 3 en modo oscuro.
 Incluye autenticación real, datos separados por cuenta y sincronización con
 Firebase Firestore. Funciona sin dispensador físico.
 
-La versión integrada se conserva en **`feature/codex-data`**, con la etiqueta
-anotada **`prototipo-funcional-v1`**. La rama predeterminada del repositorio puede
-seguir mostrando una entrega anterior; utiliza la rama o etiqueta indicada.
+Web pública: **https://www.dispensalud.site**. El repositorio personal es privado:
+[DISPENSALUD-ANDROID](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID), rama
+principal **`master`**. La entrega de fotos privadas se identifica con la etiqueta
+**`prototipo-fotos-privadas-20261116`**; las etiquetas y ramas anteriores se conservan.
+Consulta [la entrega y su validación](PUBLICACION_PRIVADA.md) y el
+[contrato de fotos](PRIVATE_PHOTOS.md).
 
 ## Funciones disponibles
 
@@ -20,7 +23,11 @@ seguir mostrando una entrega anterior; utiliza la rama o etiqueta indicada.
   offline, reintentos, IDs estables, revisiones, bajas lógicas y resolución de
   conflictos. La cabecera muestra el estado real y permite actualizar o revisar.
 - **Pacientes:** creación, búsqueda y edición; contacto de emergencia, notas y
-  foto local opcional. Las fotos no se suben a Firebase.
+  foto local opcional. Las URI antiguas se conservan y solo se suben por petición.
+- **Fotos privadas de perfil y pacientes:** subida explícita a Django, lectura
+  con token Firebase, sustitución/eliminación y caché privada por UID. La web y
+  Android comparten referencias remotas; no se usa Firebase Storage ni base64 en
+  Firestore. Los dibujos Usuario/Cuidador siguen siendo recursos de presentación.
 - **Tratamientos:** creación y edición de medicamento, dosis, horarios, fechas,
   compartimento y actividad; conservación del historial al desactivar.
 - **Agenda de dosis:** generación idempotente desde el momento actual para los
@@ -48,14 +55,14 @@ SDK de compilación: API 37. Room es la fuente de lectura; Hilt proporciona
 repositorios y ViewModel de la sesión. Firebase usa BoM y version catalog.
 
 ```powershell
-git clone --branch feature/codex-data https://github.com/DanteDGRTX/DISPENSALUD-ANDROID.git
+git clone --branch master https://github.com/DanteDGRTX/DISPENSALUD-ANDROID.git
 cd DISPENSALUD-ANDROID
 ```
 
 Para consultar exactamente esta versión guardada:
 
 ```powershell
-git switch --detach prototipo-funcional-v1
+git switch --detach prototipo-fotos-privadas-20261116
 ```
 
 1. Abre el proyecto en Android Studio e instala el SDK API 37. Usa el JDK de
@@ -83,12 +90,33 @@ APK local: **`app/build/outputs/apk/debug/app-debug.apk`**.
 En el equipo de desarrollo: `D:\dispensalud-codex\app\build\outputs\apk\debug\app-debug.apk`.
 Instálalo como actualización para conservar los datos; no hace falta desinstalar.
 La etiqueta guarda el código fuente, sin incorporar el APK al historial de Git.
-Las [Releases anteriores](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID/releases)
-pueden contener otros APK; esta actualización no crea ni modifica una Release.
+La [Release de fotos privadas](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID/releases/tag/prototipo-fotos-privadas-20261116)
+distribuye el APK solicitado y su SHA-256 fuera del historial Git. Es un prototipo
+debug de pruebas, no una versión Play Store. El origen predeterminado de la API de
+fotos es `https://www.dispensalud.site`; la variante de validación y su compilación
+se documentan en [PRIVATE_PHOTOS.md](PRIVATE_PHOTOS.md).
 
 ## Pruebas y validación
 
-| Validación de la versión integrada | Resultado |
+La entrega de fotos se probó localmente sobre código Android `0689ec0` y web
+`3239f50`: 151 pruebas JVM/Robolectric declaradas, **150 correctas y una omitida**
+(la integración que necesita Firestore Emulator); cero fallos. Dos pruebas
+instrumentadas en Small_Phone, con navegador real, Django Windows y Auth/Firestore
+Emulator, comprobaron perfil/paciente en ambos sentidos, sustitución, eliminación,
+otra cuenta y persistencia después de detener/reinstalar el APK con `install -r`.
+La segunda lectura se hizo sin conexión al servidor de fotos y conservó el archivo
+local antiguo. `assembleDebug` y `assembleDebugAndroidTest` terminaron correctamente.
+
+El **16 de noviembre de 2026 el usuario confirmó** que la versión de fotos privadas
+ya estaba instalada en AWS y que la prueba manual Android ↔ web fue correcta.
+Esta confirmación es distinta de las pruebas automatizadas locales: al publicar
+en GitHub no se accedió ni modificó AWS, Firebase o el sitio desplegado. No se
+afirma una nueva medición del servidor ni una auditoría remota.
+
+Resultados anteriores conservados como historia del prototipo, sin repetirlos
+durante esta publicación:
+
+| Validación histórica de la versión integrada | Resultado |
 |---|---|
 | JVM, Room, ViewModel, navegación y Compose | **146 pruebas aprobadas**, sin fallos ni omisiones dentro de Emulator Suite |
 | Reglas Firestore en Emulator Suite | **13 pruebas aprobadas**: propietario, cuenta ajena, anónimo, campos, agenda, registro manual y bajas |
@@ -139,6 +167,8 @@ El registro manual y las métricas son informativos y no constituyen una evaluac
 ## Documentación
 
 - [Versión integrada: contratos, agenda, registro manual y prueba](INTEGRATED_VERSION.md)
+- [Fotos privadas: diagnóstico, API, caché y pruebas](PRIVATE_PHOTOS.md)
+- [Publicación privada, instalación, actualización y reversión](PUBLICACION_PRIVADA.md)
 - [Sincronización: cola, reglas y publicación](FIRESTORE_SYNC.md)
 - [Firebase Auth: configuración y recorrido de acceso](FIREBASE_AUTH.md)
 - [Aislamiento local por cuenta](LOCAL_ACCOUNTS.md)

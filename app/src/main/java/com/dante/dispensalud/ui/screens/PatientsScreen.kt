@@ -84,7 +84,7 @@ fun PatientsScreen(vm: PatientsViewModel, onAdd: () -> Unit, onPatient: (String)
                 items(visible, key = { it.id }) { patient ->
                     DsCard(onClick = { onPatient(patient.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            PatientAvatar(patient.nombre, patient.foto)
+                            PatientAvatar(patient.nombre, patient.foto, subject = "patient:${patient.id}")
                             Column(Modifier.weight(1f)) {
                                 Text(patient.nombre, style = MaterialTheme.typography.titleMedium)
                                 Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
