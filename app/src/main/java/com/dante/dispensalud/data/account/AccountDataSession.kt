@@ -33,6 +33,7 @@ class AccountDataSession internal constructor(
     clock: Clock = Clock.systemUTC(),
     zone: ZoneId = DataConventions.zone,
     dosePolicy: DoseGenerationPolicy? = null,
+    prescriptionAssistant: PrescriptionAssistantRepository = UnavailablePrescriptionAssistantRepository,
 ) {
     val instanceId: String = UUID.randomUUID().toString()
     private val active = MutableStateFlow(true)
@@ -123,6 +124,18 @@ class AccountDataSession internal constructor(
         override fun observeAll(patientId: String?) = observe { alerts.observeAll(patientId) }
         override suspend fun create(alert: AppAlert) = write(SyncCollection.ALERTS, alert.id) { alerts.create(alert) }
         override suspend fun markRead(id: String) = write(SyncCollection.ALERTS, id) { alerts.markRead(id) }
+    }
+    val prescriptionAssistant: PrescriptionAssistantRepository = object : PrescriptionAssistantRepository {
+        override suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft> =
+            repositoryResult {
+                ensureActive()
+                val result = prescriptionAssistant.extractFromImage(patientId, imageUri)
+                ensureActive()
+                when (result) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> throw RepositoryException(result.error)
+                }
+            }
     }
 
     private companion object {

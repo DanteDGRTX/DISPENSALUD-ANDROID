@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -246,6 +247,7 @@ fun TreatmentEditorScreen(patientId: String, treatmentId: String?, vm: Treatment
 @Composable
 private fun TreatmentForm(patientId: String, original: Treatment?, vm: TreatmentViewModel, onSaved: () -> Unit) {
     val operation by vm.operationState.collectAsStateWithLifecycle()
+    val prescription by vm.prescriptionState.collectAsStateWithLifecycle()
     val initialMedicine = original?.medicamento.orEmpty()
     val initialDose = original?.dosis.orEmpty()
     val initialTimes = original?.horarios?.joinToString { Formats.time(it) }.orEmpty()
@@ -263,41 +265,95 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
     var error by rememberSaveable(original?.id) { mutableStateOf<String?>(null) }
     var submitted by rememberSaveable(original?.id) { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable(original?.id) { mutableStateOf(false) }
+    var lastAppliedVersion by rememberSaveable(original?.id) { mutableLongStateOf(0L) }
+    val extracting = prescription is PrescriptionUiState.Loading
     val busy = operation.isRunning || submitted
     val dirty = medicine != initialMedicine || dose != initialDose || times != initialTimes ||
         compartment != initialCompartment || start != initialStart || end != initialEnd || active != initialActive
+    val context = LocalContext.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val recipePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            error = null
+            vm.extractPrescription(patientId, uri.toString())
+        }
+    }
+    LaunchedEffect(prescription) {
+        val ready = prescription as? PrescriptionUiState.Ready ?: return@LaunchedEffect
+        if (ready.appliedVersion > lastAppliedVersion) {
+            lastAppliedVersion = ready.appliedVersion
+            ready.draft.medicamento?.let { medicine = it }
+            ready.draft.dosis?.let { dose = it }
+            if (ready.draft.horarios.isNotEmpty()) {
+                times = ready.draft.horarios.joinToString { Formats.time(it) }
+            }
+            ready.draft.fechaInicio?.let { start = it.toString() }
+            ready.draft.fechaFin?.let { end = it.toString() }
+            error = null
+        }
+    }
     OperationEffect(vm.operationState, submitted, onSuccess = { submitted = false; onSaved() }, onError = {
         submitted = false
         if (vm.operationState.value == UiState.Empty) error = it.message
     })
     if (confirmDiscard) {
         DiscardChangesDialog(
-            onConfirm = { confirmDiscard = false; onSaved() },
+            onConfirm = {
+                vm.cancelPrescriptionExtraction()
+                confirmDiscard = false
+                onSaved()
+            },
             onDismiss = { confirmDiscard = false },
         )
     }
-    BackHandler(busy || dirty) {
-        if (!busy) confirmDiscard = true
+    BackHandler(busy || extracting || dirty) {
+        if (extracting) {
+            vm.cancelPrescriptionExtraction()
+        } else if (!busy) {
+            confirmDiscard = true
+        }
     }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ScreenHeading(if (original == null) "Agregar tratamiento" else "Editar tratamiento", "Registro manual · campos con * obligatorios")
-        FormField(medicine, { medicine = it; error = null }, "Medicamento *", !busy)
-        FormField(dose, { dose = it; error = null }, "Dosis indicada *", !busy, hint = "Transcribe la indicación de la receta")
-        FormField(times, { times = it; error = null }, "Horarios *", !busy, hint = "Formato de 24 horas: 08:00, 20:00. Sin repetir.")
-        FormField(compartment, { compartment = it; error = null }, "Compartimento *", !busy, KeyboardType.Number, "Número del 1 al 28")
-        FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
-        FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)
+        ScreenHeading(if (original == null) "Agregar tratamiento" else "Editar tratamiento", "Registro manual o borrador asistido · campos con * obligatorios")
+        PrescriptionAssistantSection(
+            state = prescription,
+            busy = busy,
+            onPickImage = { recipePicker.launch(arrayOf("image/*")) },
+            onCancel = vm::cancelPrescriptionExtraction,
+            onRetry = { vm.retryPrescriptionExtraction(patientId) },
+            onConfirmReview = { confirmed ->
+                error = null
+                vm.confirmPrescriptionReview(confirmed)
+            },
+            onManualFallback = {
+                error = null
+                vm.dismissPrescriptionAssistant()
+            },
+        )
+        FormField(medicine, { medicine = it; error = null }, "Medicamento *", !busy && !extracting)
+        FormField(dose, { dose = it; error = null }, "Dosis indicada *", !busy && !extracting, hint = "Transcribe la indicación de la receta")
+        FormField(times, { times = it; error = null }, "Horarios *", !busy && !extracting, hint = "Formato de 24 horas: 08:00, 20:00. Sin repetir.")
+        FormField(compartment, { compartment = it; error = null }, "Compartimento *", !busy && !extracting, KeyboardType.Number, "Número del 1 al 28")
+        FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy && !extracting, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
+        FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy && !extracting, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Tratamiento activo", modifier = Modifier.weight(1f).padding(top = 12.dp))
-            Switch(active, { active = it }, enabled = !busy)
+            Switch(active, { active = it }, enabled = !busy && !extracting)
         }
         InfoBanner("En una cuenta verificada se programan los próximos 7 días. Cambiar horarios conserva el historial y los registros manuales. Sin dispositivo vinculado; no se dispensa medicación.", Icons.Outlined.Info)
         FormError(error)
         if (operation is UiState.Error) OperationErrorText((operation as UiState.Error).error)
         PrimaryButton("Guardar tratamiento", {
-            if (busy) return@PrimaryButton
+            if (busy || extracting) return@PrimaryButton
+            val readyPrescription = prescription as? PrescriptionUiState.Ready
+            if (readyPrescription != null && !readyPrescription.reviewConfirmed) {
+                error = "Confirma que revisaste medicamento, dosis y horarios del borrador extraído, o pulsa Continuar con registro manual."
+                return@PrimaryButton
+            }
             error = null
             try {
                 val treatment = validateTreatmentForm(patientId, original, medicine, dose, times, compartment, start, end, active)
@@ -308,7 +364,170 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
                 else vm.updateTreatment(treatment)
                 submitted = true
             } catch (invalid: IllegalArgumentException) { error = invalid.message }
-        }, Modifier.fillMaxWidth(), Icons.Outlined.Save, loading = busy)
+        }, Modifier.fillMaxWidth(), Icons.Outlined.Save, enabled = !extracting, loading = busy)
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+internal fun PrescriptionAssistantSection(
+    state: PrescriptionUiState,
+    busy: Boolean,
+    onPickImage: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onConfirmReview: (Boolean) -> Unit,
+    onManualFallback: () -> Unit,
+) {
+    DsCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlowIcon(Icons.Outlined.DocumentScanner, size = 44.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Asistente de receta (IA)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Extrae un borrador revisable desde una foto local. No diagnostica, prescribe, modifica ni dispensa por sí solo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.TextSecondary,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        when (state) {
+            PrescriptionUiState.Idle -> {
+                SecondaryButton(
+                    text = "Extraer borrador de receta (IA)",
+                    onClick = onPickImage,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Outlined.DocumentScanner,
+                    enabled = !busy,
+                )
+            }
+            is PrescriptionUiState.Loading -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = DispensaludColors.Primary)
+                    Text("Analizando imagen de la receta…", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Puedes cancelar en cualquier momento y continuar con el registro manual.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.TextSecondary,
+                    )
+                    SecondaryButton(
+                        text = "Cancelar extracción",
+                        onClick = onCancel,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Outlined.Close,
+                        enabled = !busy,
+                    )
+                }
+            }
+            is PrescriptionUiState.Cancelled -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    InfoBanner(
+                        text = "Extracción cancelada. Los datos escritos en el formulario se conservan.",
+                        icon = Icons.Outlined.Info,
+                        color = DispensaludColors.Warning,
+                        title = "Análisis cancelado",
+                    )
+                    SecondaryButton(
+                        text = "Reintentar extracción",
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Outlined.Refresh,
+                        enabled = !busy,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(onClick = onPickImage, enabled = !busy) { Text("Elegir otra receta") }
+                        TextButton(onClick = onManualFallback, enabled = !busy) { Text("Continuar con registro manual") }
+                    }
+                }
+            }
+            is PrescriptionUiState.Error -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OperationErrorText(state.error)
+                    SecondaryButton(
+                        text = "Reintentar extracción",
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Outlined.Refresh,
+                        enabled = !busy,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(onClick = onPickImage, enabled = !busy) { Text("Elegir otra receta") }
+                        TextButton(onClick = onManualFallback, enabled = !busy) { Text("Continuar con registro manual") }
+                    }
+                }
+            }
+            is PrescriptionUiState.Ready -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.incomplete) {
+                        val missing = state.draft.missingRequiredFields.joinToString(", ")
+                        InfoBanner(
+                            text = "Extracción incompleta. Completa o verifica manualmente: $missing.",
+                            icon = Icons.Outlined.WarningAmber,
+                            color = DispensaludColors.Warning,
+                            title = "Borrador parcial de receta",
+                        )
+                    } else {
+                        InfoBanner(
+                            text = "Borrador aplicado al formulario. Verifica cada campo frente a la receta original antes de guardar.",
+                            icon = Icons.AutoMirrored.Outlined.FactCheck,
+                            color = DispensaludColors.Success,
+                            title = "Borrador extraído con IA",
+                        )
+                    }
+                    state.draft.advertencias.forEach { warning ->
+                        Text(
+                            text = "Aviso: $warning",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Warning,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = state.reviewConfirmed,
+                            onCheckedChange = onConfirmReview,
+                            enabled = !busy,
+                        )
+                        Text(
+                            text = "Confirmo que revisé medicamento, dosis y horarios con la receta original",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(onClick = onRetry, enabled = !busy) { Text("Reintentar extracción") }
+                        TextButton(onClick = onManualFallback, enabled = !busy) { Text("Continuar con registro manual") }
+                    }
+                }
+            }
+        }
     }
 }

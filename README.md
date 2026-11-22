@@ -29,7 +29,13 @@ Consulta [la entrega y su validación](PUBLICACION_PRIVADA.md) y el
   Android comparten referencias remotas; no se usa Firebase Storage ni base64 en
   Firestore. Los dibujos Usuario/Cuidador siguen siendo recursos de presentación.
 - **Tratamientos:** creación y edición de medicamento, dosis, horarios, fechas,
-  compartimento y actividad; conservación del historial al desactivar.
+  compartimento y actividad; conservación del historial al desactivar. Incluye
+  flujo de extracción de borrador revisable de receta médica (`PrescriptionExtractionDraft`)
+  mediante intermediario autenticado (`POST /api/ai/v1/prescriptions/extract/`),
+  con estados de carga, cancelación, extracción parcial/incompleta, error con
+  reintento, confirmación humana obligatoria de medicamento/dosis/horarios y
+  alternativa de registro manual conservando el borrador. Ver
+  [contrato del intermediario IA](AI_PRESCRIPTION_CONTRACT.md).
 - **Agenda de dosis:** generación idempotente desde el momento actual para los
   próximos 7 días, horizonte configurable y zona `America/Lima`. Los cambios de
   agenda reconcilian pendientes futuros afectados sin inventar historial pasado.
@@ -82,8 +88,7 @@ git switch --detach prototipo-fotos-privadas-20261116
    entorno sin revisarlos. No se necesitan Blaze, Storage ni Functions.
 
 ```powershell
-.\gradlew.bat testDebugUnitTest
-.\gradlew.bat assembleDebug
+.\gradlew.bat testDebugUnitTest jacocoDebugUnitTestReport lintDebug assembleDebug
 ```
 
 APK local: **`app/build/outputs/apk/debug/app-debug.apk`**.
@@ -158,7 +163,12 @@ No envíes contraseñas ni tokens por incidencias o por el chat.
   medidos, dispensación y validación física. Ninguna de estas acciones está implementada.
 - **Notificaciones y segundo plano:** alarmas del sistema y planificación
   persistente fuera del primer plano.
-- **IA:** escaneo/OCR de recetas y asistencia inteligente; sin integración en esta versión.
+- **IA (extracción de borradores de receta):** flujo cliente Android, contrato
+  del intermediario autenticado (`POST /api/ai/v1/prescriptions/extract/`),
+  validación de esquemas, revisión humana obligatoria y pruebas locales con
+  `MockWebServer`/Robolectric/Compose implementados. Queda pendiente desplegar
+  el endpoint intermediario en el backend y configurar las credenciales privadas
+  del proveedor de IA en el servidor para ejecutar inferencia real en vivo.
 - **Play Store:** preparación de firma de distribución, políticas y privacidad,
   pruebas de publicación y entrega en Google Play. Esta versión es un APK debug local.
 
@@ -167,6 +177,7 @@ El registro manual y las métricas son informativos y no constituyen una evaluac
 ## Documentación
 
 - [Versión integrada: contratos, agenda, registro manual y prueba](INTEGRATED_VERSION.md)
+- [Contrato del intermediario autenticado de IA para recetas](AI_PRESCRIPTION_CONTRACT.md)
 - [Fotos privadas: diagnóstico, API, caché y pruebas](PRIVATE_PHOTOS.md)
 - [Publicación privada, instalación, actualización y reversión](PUBLICACION_PRIVADA.md)
 - [Sincronización: cola, reglas y publicación](FIRESTORE_SYNC.md)

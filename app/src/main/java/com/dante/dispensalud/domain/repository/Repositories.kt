@@ -35,3 +35,17 @@ interface AlertRepository {
     suspend fun create(alert: AppAlert): AppResult<Unit>
     suspend fun markRead(id: String): AppResult<Unit>
 }
+
+fun interface PrescriptionAssistantRepository {
+    suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft>
+}
+
+object UnavailablePrescriptionAssistantRepository : PrescriptionAssistantRepository {
+    override suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft> =
+        AppResult.Failure(
+            com.dante.dispensalud.domain.AppError(
+                com.dante.dispensalud.domain.ErrorCode.REMOTE,
+                "El servicio de extracción de recetas con IA aún no está disponible. Puedes completar el tratamiento manualmente.",
+            ),
+        )
+}

@@ -10,10 +10,14 @@ import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import com.dante.dispensalud.domain.AppError
 import com.dante.dispensalud.domain.ErrorCode
+import com.dante.dispensalud.domain.model.PrescriptionExtractionDraft
 import com.dante.dispensalud.ui.components.*
+import com.dante.dispensalud.ui.screens.PrescriptionAssistantSection
 import com.dante.dispensalud.ui.theme.DispensaludTheme
+import com.dante.dispensalud.viewmodel.PrescriptionUiState
 import com.dante.dispensalud.viewmodel.UiState
 import java.io.File
+import java.time.LocalTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -91,5 +95,50 @@ class UiStateComponentsTest {
         ui.onNodeWithText("Error de red local").assertIsDisplayed()
         ui.onNodeWithText("Reintentar").performClick()
         ui.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test fun prescription_assistant_section_renders_loading_cancel_partial_and_review() {
+        var state by mutableStateOf<PrescriptionUiState>(PrescriptionUiState.Idle)
+        var cancelled = 0
+        var retried = 0
+        var confirmed = false
+        var manual = 0
+        ui.setContent {
+            DispensaludTheme {
+                PrescriptionAssistantSection(
+                    state = state,
+                    busy = false,
+                    onPickImage = {},
+                    onCancel = { cancelled++ },
+                    onRetry = { retried++ },
+                    onConfirmReview = { confirmed = it },
+                    onManualFallback = { manual++ },
+                )
+            }
+        }
+        ui.onNodeWithText("Extraer borrador de receta (IA)").assertIsDisplayed()
+        ui.runOnIdle { state = PrescriptionUiState.Loading("content://local/receta.jpg") }
+        ui.onNodeWithText("Cancelar extracción").performClick()
+        ui.runOnIdle {
+            assertEquals(1, cancelled)
+            state = PrescriptionUiState.Ready(
+                imageUri = "content://local/receta.jpg",
+                draft = PrescriptionExtractionDraft(
+                    medicamento = "Losartán 50 mg",
+                    dosis = null,
+                    horarios = listOf(LocalTime.of(8, 0)),
+                    camposFaltantes = listOf("dosis"),
+                ),
+                incomplete = true,
+                reviewConfirmed = false,
+            )
+        }
+        ui.onNodeWithText("Borrador parcial de receta").assertIsDisplayed()
+        ui.onNodeWithText("Reintentar extracción").performClick()
+        ui.onNodeWithText("Continuar con registro manual").performClick()
+        ui.runOnIdle {
+            assertEquals(1, retried)
+            assertEquals(1, manual)
+        }
     }
 }

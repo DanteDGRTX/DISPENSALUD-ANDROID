@@ -69,13 +69,17 @@ class FakePatients : PatientRepository {
 
 class FakeTreatments : TreatmentRepository {
     val source = Source(listOf(Fixtures.treatment))
+    val created = mutableListOf<Treatment>()
     override fun observeAll(patientId: String?) = source.flow().map { result ->
         when (result) {
             is AppResult.Failure -> result
             is AppResult.Success -> AppResult.Success(result.data.filter { patientId == null || it.patientId == patientId })
         }
     }
-    override suspend fun create(treatment: Treatment) = AppResult.Success(Unit)
+    override suspend fun create(treatment: Treatment): AppResult<Unit> {
+        created += treatment
+        return AppResult.Success(Unit)
+    }
     override suspend fun update(treatment: Treatment) = AppResult.Success(Unit)
 }
 

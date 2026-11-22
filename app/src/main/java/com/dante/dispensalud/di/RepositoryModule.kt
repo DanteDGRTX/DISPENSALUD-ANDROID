@@ -1,5 +1,6 @@
 package com.dante.dispensalud.di
 
+import com.dante.dispensalud.data.ai.RemotePrescriptionAssistantRepository
 import com.dante.dispensalud.data.remote.DemoRemoteDataSource
 import com.dante.dispensalud.data.remote.RemoteDataSource
 import com.dante.dispensalud.data.repository.*
@@ -19,4 +20,5 @@ abstract class RepositoryModule {
     @Binds @Singleton abstract fun devices(impl: RoomDeviceRepository): DeviceRepository
     @Binds @Singleton abstract fun alerts(impl: RoomAlertRepository): AlertRepository
     @Binds @Singleton abstract fun remote(impl: DemoRemoteDataSource): RemoteDataSource
+    @Binds @Singleton abstract fun prescriptionAssistant(impl: RemotePrescriptionAssistantRepository): PrescriptionAssistantRepository
 }

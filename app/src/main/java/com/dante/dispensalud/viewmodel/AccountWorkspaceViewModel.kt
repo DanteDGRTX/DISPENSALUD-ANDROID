@@ -112,7 +112,7 @@ internal class AccountViewModelFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
         DashboardViewModel::class.java -> DashboardViewModel(data.patients, data.doses, data.devices, data.alerts, data.treatments, clock, zone)
         PatientsViewModel::class.java -> PatientsViewModel(data.patients)
-        TreatmentViewModel::class.java -> TreatmentViewModel(data.treatments)
+        TreatmentViewModel::class.java -> TreatmentViewModel(data.treatments, data.prescriptionAssistant)
         HistoryViewModel::class.java -> HistoryViewModel(data.doses, clock)
         AlertsViewModel::class.java -> AlertsViewModel(data.alerts)
         DoseActionsViewModel::class.java -> DoseActionsViewModel(data.doses)

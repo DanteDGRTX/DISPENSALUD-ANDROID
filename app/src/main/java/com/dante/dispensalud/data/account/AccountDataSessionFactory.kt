@@ -24,8 +24,25 @@ class AccountDataSessionFactory @Inject constructor(
     private val syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
     private val clock: Clock,
     private val dosePolicy: DoseGenerationPolicy?,
+    private val prescriptionAssistant: com.dante.dispensalud.domain.repository.PrescriptionAssistantRepository,
 ) {
     /** Constructor compatible para pruebas de persistencia sin transporte. Hilt usa el primario. */
+    constructor(
+        context: Context,
+        auth: AuthRepository,
+        zone: ZoneId,
+        syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
+        clock: Clock,
+        dosePolicy: DoseGenerationPolicy?,
+    ) : this(
+        context,
+        auth,
+        zone,
+        syncFactory,
+        clock,
+        dosePolicy,
+        com.dante.dispensalud.domain.repository.UnavailablePrescriptionAssistantRepository,
+    )
     constructor(context: Context, auth: AuthRepository, zone: ZoneId) : this(context, auth, zone, null, Clock.systemUTC(), null)
     /** Llamar desde IO. Se abre y valida el esquema antes de exponer la cuenta en la UI. */
     fun open(uid: String): AccountDataSession {
@@ -42,7 +59,7 @@ class AccountDataSessionFactory @Inject constructor(
             return AccountDataSession(uid, db, auth.session,
                 RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone, clock),
                 RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory,
-                clock = clock, zone = zone, dosePolicy = dosePolicy)
+                clock = clock, zone = zone, dosePolicy = dosePolicy, prescriptionAssistant = prescriptionAssistant)
         } catch (error: Exception) {
             db.close()
             throw error

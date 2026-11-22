@@ -54,7 +54,7 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
         }
         item { SectionTitle("Tratamientos") }
         item { PrimaryButton("Agregar tratamiento", onAdd, Modifier.fillMaxWidth(), Icons.Outlined.Add, enabled = canAddTreatment) }
-        item { InfoBanner("Escaneo de recetas e IA pendientes. Puedes registrar el tratamiento manualmente.", Icons.Outlined.DocumentScanner) }
+        item { InfoBanner("Puedes extraer un borrador revisable desde una foto de receta o registrar el tratamiento manualmente. La extracción no diagnostica, prescribe ni dispensa.", Icons.Outlined.DocumentScanner) }
         when (val current = state) {
             UiState.Loading -> item { LoadingState() }
             UiState.Empty -> item {
