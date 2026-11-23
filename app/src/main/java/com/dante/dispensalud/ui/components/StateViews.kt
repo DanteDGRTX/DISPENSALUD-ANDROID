@@ -154,8 +154,8 @@ fun errorMessage(error: AppError): String = when (error.code) {
     ErrorCode.NOT_FOUND -> stringResource(R.string.error_not_found)
     ErrorCode.CONFLICT -> stringResource(R.string.error_conflict)
     ErrorCode.STORAGE -> stringResource(R.string.error_storage)
-    ErrorCode.REMOTE -> stringResource(R.string.error_remote)
-    ErrorCode.ACCESS_DENIED -> "La sesión cambió. Vuelve a abrir tu cuenta para acceder a sus datos."
+    ErrorCode.REMOTE -> error.message.ifBlank { stringResource(R.string.error_remote) }
+    ErrorCode.ACCESS_DENIED -> error.message.ifBlank { "La sesión cambió. Vuelve a abrir tu cuenta para acceder a sus datos." }
     ErrorCode.UNKNOWN -> stringResource(R.string.error_unknown)
 }
 

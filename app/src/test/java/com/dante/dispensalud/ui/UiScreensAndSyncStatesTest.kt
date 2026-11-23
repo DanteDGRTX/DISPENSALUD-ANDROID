@@ -157,6 +157,7 @@ class UiScreensAndSyncStatesTest {
         // 1. Falla la primera extracción: muestra error y conserva el compartimento escrito.
         ui.runOnIdle { vm.extractPrescription("patient-1", "content://local/receta.jpg") }
         ui.waitForIdle()
+        ui.onNodeWithText("Intermediario de recetas sin conexión").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Reintentar extracción").performScrollTo().assertIsDisplayed()
 
         // 2. Al reintentar devuelve un borrador extraído:
