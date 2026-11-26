@@ -30,9 +30,8 @@ internal fun AccountWorkspace(
     if (ready != null && ready.session.uid == user.uid && ready.session.isActive) {
         // Cada nueva sesión tiene navegación, formularios y ViewModels propios, incluso para el mismo UID.
         key(ready.session.instanceId) {
-            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
-            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+            // The session ViewModel owns this store across Activity recreation and clears it on logout.
+            CompositionLocalProvider(LocalViewModelStoreOwner provides ready) {
                 PatientWorkspace(demoMode = false, onExit = onSignOut, factory = ready.factory,
                     exitEnabled = !signingOut, accountContent = accountContent, syncContent = syncContent)
             }

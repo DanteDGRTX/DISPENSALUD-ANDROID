@@ -337,7 +337,7 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
         FormField(medicine, { medicine = it; error = null }, "Medicamento *", !busy && !extracting)
         FormField(dose, { dose = it; error = null }, "Dosis indicada *", !busy && !extracting, hint = "Transcribe la indicación de la receta")
         FormField(times, { times = it; error = null }, "Horarios *", !busy && !extracting, hint = "Formato de 24 horas: 08:00, 20:00. Sin repetir.")
-        FormField(compartment, { compartment = it; error = null }, "Compartimento *", !busy && !extracting, KeyboardType.Number, "Número del 1 al 28")
+        FormField(compartment, { compartment = it; error = null }, "Casilla física *", !busy && !extracting, KeyboardType.Number, "Casilla del 1 al 4")
         FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy && !extracting, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
         FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy && !extracting, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

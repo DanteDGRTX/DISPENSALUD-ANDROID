@@ -152,7 +152,7 @@ class UiScreensAndSyncStatesTest {
             }
         }
         // El usuario escribe un compartimento antes de usar el asistente:
-        ui.onNodeWithText("Compartimento *").performScrollTo().performTextInput("4")
+        ui.onNodeWithText("Casilla física *").performScrollTo().performTextInput("4")
 
         // 1. Falla la primera extracción: muestra error y conserva el compartimento escrito.
         ui.runOnIdle { vm.extractPrescription("patient-1", "content://local/receta.jpg") }

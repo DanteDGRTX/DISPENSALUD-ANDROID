@@ -108,6 +108,9 @@ internal fun PatientWorkspace(
                 },
                 actions = {
                     if (demoMode) IconButton(onClick = { showAbout = true }) { Icon(Icons.Outlined.Info, "Acerca de Dispensalud") }
+                    if (!demoMode && route != "device") IconButton(onClick = { nav.navigate("device") { launchSingleTop = true } }) {
+                        Icon(Icons.Outlined.Medication, "Mi pastillero")
+                    }
                     if (!demoMode && route != "account") IconButton(onClick = { nav.navigate("account") { launchSingleTop = true } }) {
                         Icon(Icons.Outlined.PersonOutline, "Mi cuenta")
                     }
@@ -134,7 +137,8 @@ internal fun PatientWorkspace(
                 DashboardScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory),
                     onPatients = { nav.navigate("patients") },
                     onTreatments = { nav.navigate("patient/$it") },
-                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode, doseActions = workspaceViewModel(factory))
+                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode, doseActions = workspaceViewModel(factory),
+                    summary = if (demoMode) null else workspaceViewModel(factory))
             }
             composable("patients") {
                 PatientsScreen(workspaceViewModel(factory),
@@ -163,6 +167,7 @@ internal fun PatientWorkspace(
             }
             composable("history") { HistoryScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory), doseActions = workspaceViewModel(factory)) }
             composable("alerts") { AlertsScreen(workspaceViewModel(factory), workspaceViewModel(factory)) }
+            if (!demoMode) composable("device") { DeviceScreen(hiltViewModel()) }
             if (!demoMode) composable("account") { accountContent() }
         }
     }

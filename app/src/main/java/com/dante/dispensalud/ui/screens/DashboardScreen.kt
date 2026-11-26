@@ -20,7 +20,8 @@ import com.dante.dispensalud.domain.model.DoseStatus
 
 @Composable
 fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel,
-    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true, doseActions: DoseActionsViewModel? = null) {
+    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true, doseActions: DoseActionsViewModel? = null,
+    summary: CareSummaryViewModel? = null) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
@@ -55,6 +56,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
             is UiState.Error -> item { ErrorState(current.error, vm::retry) }
             is UiState.Success -> {
                 val data = current.data
+                if (!demoMode && summary != null) item { CareSummaryCard(data.patient.id,summary) }
                 item {
                     DsCard(onClick = { onTreatments(data.patient.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -79,7 +81,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                         val device = data.dispositivo
                         if (!demoMode) {
                             PillBoxPreview()
-                            Text("La conexión al dispensador se implementará en una próxima etapa.", style = MaterialTheme.typography.bodySmall,
+                            Text("Abre Mi pastillero desde la barra superior para vincular el equipo y consultar sensores y recordatorios.", style = MaterialTheme.typography.bodySmall,
                                 color = DispensaludColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
                         }
                         else if (device == null) PillBoxPreview()
@@ -88,7 +90,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                                 PillBoxImage(Modifier.width(64.dp).height(74.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text("PillBox Pro · Demo", style = MaterialTheme.typography.titleMedium)
-                                    Text("Batería registrada: ${device.bateria}%")
+                                    Text("Batería de demostración · Sin medición real")
                                 }
                             }
                             Text("Imagen de referencia · Sin dispositivo vinculado", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)

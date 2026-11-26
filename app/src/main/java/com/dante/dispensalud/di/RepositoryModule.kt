@@ -14,6 +14,8 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class RepositoryModule {
+    @Binds abstract fun deviceGateway(impl: com.dante.dispensalud.data.devices.DeviceRepository): com.dante.dispensalud.data.devices.DeviceGateway
+    @Binds @Singleton abstract fun careSummary(impl: com.dante.dispensalud.data.ai.RemoteCareSummaryRepository): com.dante.dispensalud.domain.model.CareSummaryRepository
     @Binds @Singleton abstract fun patients(impl: RoomPatientRepository): PatientRepository
     @Binds @Singleton abstract fun treatments(impl: RoomTreatmentRepository): TreatmentRepository
     @Binds @Singleton abstract fun doses(impl: RoomDoseRepository): DoseRepository

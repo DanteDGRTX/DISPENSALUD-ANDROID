@@ -67,8 +67,34 @@ class AccountWorkspaceTest {
         data.patients.create(Patient(id = "same-id", nombre = name, edad = 60, contactoEmergencia = "Contacto ficticio"))
     }
     @After fun cleanup() = runBlocking {
+        ui.runOnUiThread { (state.value as? AccountWorkspaceState.Ready)?.viewModelStore?.clear() }
         sessions.forEach { it.close() }
         for (uid in listOf(uidA, uidB)) context.deleteDatabase(accountDatabaseName(uid))
+    }
+
+    @Test fun retainsSessionStore() {
+        val a=open(uidA)
+        val ready=AccountWorkspaceState.Ready(a,AccountViewModelFactory(a,clock,Fixtures.zone))
+        val mounted=mutableStateOf(true)
+        var cleared=false
+        val markerFactory=object:androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST") override fun <T:androidx.lifecycle.ViewModel> create(modelClass:Class<T>):T =
+                object:androidx.lifecycle.ViewModel() { override fun onCleared() { cleared=true } } as T
+        }
+        ui.setContent {
+            if(mounted.value) DispensaludTheme {
+                AccountWorkspace(user.value,ready,{},false,{},accountContent={
+                    androidx.lifecycle.viewmodel.compose.viewModel<androidx.lifecycle.ViewModel>(factory=markerFactory)
+                    Text("Perfil retenido")
+                })
+            }
+        }
+        waitText("MI CUENTA");ui.onNodeWithContentDescription("Mi cuenta").performClick();waitText("Perfil retenido")
+        ui.runOnUiThread { mounted.value=false };ui.waitForIdle()
+        assertFalse("Activity composition disposal must not clear the account's ViewModels",cleared)
+        ui.runOnUiThread { mounted.value=true };ui.waitForIdle()
+        assertFalse(cleared)
+        ui.runOnUiThread { ready.viewModelStore.clear() };assertTrue(cleared)
     }
 
     @Test fun freshAccount() {

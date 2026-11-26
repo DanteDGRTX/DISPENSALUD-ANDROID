@@ -25,6 +25,7 @@ class AccountDataSessionFactory @Inject constructor(
     private val clock: Clock,
     private val dosePolicy: DoseGenerationPolicy?,
     private val prescriptionAssistant: com.dante.dispensalud.domain.repository.PrescriptionAssistantRepository,
+    private val careSummary: com.dante.dispensalud.domain.model.CareSummaryRepository = com.dante.dispensalud.domain.model.UnavailableCareSummaryRepository,
 ) {
     /** Constructor compatible para pruebas de persistencia sin transporte. Hilt usa el primario. */
     constructor(
@@ -59,7 +60,7 @@ class AccountDataSessionFactory @Inject constructor(
             return AccountDataSession(uid, db, auth.session,
                 RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone, clock),
                 RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory,
-                clock = clock, zone = zone, dosePolicy = dosePolicy, prescriptionAssistant = prescriptionAssistant)
+                clock = clock, zone = zone, dosePolicy = dosePolicy, prescriptionAssistant = prescriptionAssistant, careSummary = careSummary)
         } catch (error: Exception) {
             db.close()
             throw error

@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FormValidationTest {
-    private fun treatment(times: String = "08:00, 20:00", slot: String = "28", start: String = "2026-11-13", end: String = "") =
+    private fun treatment(times: String = "08:00, 20:00", slot: String = "4", start: String = "2026-11-13", end: String = "") =
         validateTreatmentForm("patient-1", null, " Ejemplo ", " 1 unidad ", times, slot, start, end, true)
 
     @Test fun `alta valida limpia campos y admite edad cero`() {
@@ -34,9 +34,9 @@ class FormValidationTest {
         assertThrows(IllegalArgumentException::class.java) { treatment(start = "0000-01-01") }
     }
 
-    @Test fun `compartimento es entero de uno a veintiocho`() {
-        listOf("0", "29", "a", "1.5").forEach { value -> assertThrows(IllegalArgumentException::class.java) { treatment(slot = value) } }
-        assertEquals(28, treatment().compartimento)
+    @Test fun `casilla fisica es entero de uno a cuatro`() {
+        listOf("0", "5", "28", "29", "a", "1.5").forEach { value -> assertThrows(IllegalArgumentException::class.java) { treatment(slot = value) } }
+        assertEquals(4, treatment().compartimento)
     }
 
     @Test fun `edicion conserva identidad paciente y permite desactivar`() {

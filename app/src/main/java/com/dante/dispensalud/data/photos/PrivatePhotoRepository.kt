@@ -35,8 +35,8 @@ class PrivatePhotoRepository @Inject constructor(
     http: OkHttpClient,
     @param:AuthScope scope: CoroutineScope,
     private val transport: PhotoHttp,
-) {
-    val uid=sessions.session.map { (it as? AuthSession.Verified)?.user?.uid }.distinctUntilChanged()
+) : PrivatePhotoSource {
+    override val uid=sessions.session.map { (it as? AuthSession.Verified)?.user?.uid }.distinctUntilChanged()
         .stateIn(scope,SharingStarted.Eagerly,(sessions.session.value as? AuthSession.Verified)?.user?.uid)
     private val preferences=context.getSharedPreferences("private_photo_references_v1",Context.MODE_PRIVATE)
     private val mutex=Mutex()
@@ -62,7 +62,7 @@ class PrivatePhotoRepository @Inject constructor(
     private fun file(uid: String,id: String): File {require(id.matches(Regex("[a-f0-9]{32}")));val directory=File(context.cacheDir,"private-photos/"+hash(uid));directory.mkdirs();return File(directory,"$id.jpg")}
     private fun persist(uid: String,photo: SharedPhoto){if(!preferences.edit().putString(key(uid,photo.subject),photo.json().toString()).commit())throw PhotoFailure("No se pudo conservar la referencia en la caché privada.")}
     private fun cached(uid: String,subject: String)=preferences.getString(key(uid,subject),null)?.let {runCatching {SharedPhoto.parse(JSONObject(it))}.getOrNull()}
-    suspend fun load(subject: String,force: Boolean=false): PhotoSnapshot = withContext(Dispatchers.IO) {
+    override suspend fun load(subject: String,force: Boolean): PhotoSnapshot = withContext(Dispatchers.IO) {
         val uid=account();path(subject)
         var photo: SharedPhoto
         try {
@@ -88,12 +88,12 @@ class PrivatePhotoRepository @Inject constructor(
         }
         check(uid);PhotoSnapshot(photo,bytes)
     }
-    suspend fun upload(subject: String,uri: String,etag: String,mutation: String): SharedPhoto = withContext(Dispatchers.IO) {
+    override suspend fun upload(subject: String,uri: String,etag: String,mutation: String): SharedPhoto = withContext(Dispatchers.IO) {
         val uid=account();val image=prepareUpload(context,Uri.parse(uri));check(uid)
         val result=SharedPhoto.parse(JSONObject(String(request(uid,path(subject),"PUT",image,etag,mutation),Charsets.UTF_8)))
         changed(uid,subject,result);result
     }
-    suspend fun delete(subject: String,etag: String): SharedPhoto = withContext(Dispatchers.IO) {
+    override suspend fun delete(subject: String,etag: String): SharedPhoto = withContext(Dispatchers.IO) {
         val uid=account();val result=SharedPhoto.parse(JSONObject(String(request(uid,path(subject),"DELETE",etag=etag),Charsets.UTF_8)));changed(uid,subject,result);result
     }
     private suspend fun changed(uid: String,subject: String,photo: SharedPhoto){

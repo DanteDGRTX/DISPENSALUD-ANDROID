@@ -34,6 +34,7 @@ class AccountDataSession internal constructor(
     zone: ZoneId = DataConventions.zone,
     dosePolicy: DoseGenerationPolicy? = null,
     prescriptionAssistant: PrescriptionAssistantRepository = UnavailablePrescriptionAssistantRepository,
+    careSummary: CareSummaryRepository = UnavailableCareSummaryRepository,
 ) {
     val instanceId: String = UUID.randomUUID().toString()
     private val active = MutableStateFlow(true)
@@ -136,6 +137,18 @@ class AccountDataSession internal constructor(
                     is AppResult.Failure -> throw RepositoryException(result.error)
                 }
             }
+    }
+
+    val careSummary: CareSummaryRepository = CareSummaryRepository { snapshot ->
+        repositoryResult {
+            ensureActive()
+            val result = careSummary.summarize(snapshot)
+            ensureActive()
+            when (result) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> throw RepositoryException(result.error)
+            }
+        }
     }
 
     private companion object {

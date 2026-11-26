@@ -134,7 +134,7 @@ class RemotePrescriptionAssistantRepository(
     }
 }
 
-private class FirebasePrescriptionTokenProvider(
+internal class FirebasePrescriptionTokenProvider(
     private val auth: FirebaseAuth,
 ) : PrescriptionTokenProvider {
     override suspend fun getIdToken(expectedUid: String, forceRefresh: Boolean): String {

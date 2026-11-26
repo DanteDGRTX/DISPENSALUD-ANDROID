@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.*
 
 sealed interface AccountWorkspaceState {
     data object Loading : AccountWorkspaceState
-    data class Ready(val session: AccountDataSession, val factory: ViewModelProvider.Factory) : AccountWorkspaceState
+    data class Ready(val session: AccountDataSession, val factory: ViewModelProvider.Factory,
+        override val viewModelStore: androidx.lifecycle.ViewModelStore = androidx.lifecycle.ViewModelStore()
+    ) : AccountWorkspaceState, androidx.lifecycle.ViewModelStoreOwner
     data object Error : AccountWorkspaceState
 }
 
@@ -45,6 +47,7 @@ class AccountWorkspaceViewModel @Inject constructor(
         viewModelScope.launch {
             combine(auth.session.map { (it as? AuthSession.Verified)?.user?.uid }.distinctUntilChanged(), revision) { uid, _ -> uid }
                 .collectLatest { uid ->
+                    (mutableState.value as? AccountWorkspaceState.Ready)?.viewModelStore?.clear()
                     mutableState.value = AccountWorkspaceState.Loading
                     mutableSyncOperation.value = UiState.Empty
                     val previous = current
@@ -91,9 +94,10 @@ class AccountWorkspaceViewModel @Inject constructor(
             }
         }
     }
-    fun revoke() { current?.revoke() }
+    fun revoke() { current?.revoke(); (mutableState.value as? AccountWorkspaceState.Ready)?.viewModelStore?.clear() }
 
     override fun onCleared() {
+        (mutableState.value as? AccountWorkspaceState.Ready)?.viewModelStore?.clear()
         val old = current
         current = null
         old?.revoke()
@@ -116,6 +120,7 @@ internal class AccountViewModelFactory(
         HistoryViewModel::class.java -> HistoryViewModel(data.doses, clock)
         AlertsViewModel::class.java -> AlertsViewModel(data.alerts)
         DoseActionsViewModel::class.java -> DoseActionsViewModel(data.doses)
+        CareSummaryViewModel::class.java -> CareSummaryViewModel(data.treatments,data.doses,data.alerts,data.careSummary,clock,zone)
         else -> error("ViewModel de cuenta no admitido")
     } as T
 }

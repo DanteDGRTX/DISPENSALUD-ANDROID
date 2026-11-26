@@ -73,7 +73,7 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
                     Spacer(Modifier.height(12.dp))
                     StatusBadge(if (treatment.activo) "Activo" else "Inactivo", if (treatment.activo) DispensaludColors.Success else DispensaludColors.TextSecondary)
                     Text("Horarios: ${treatment.horarios.sorted().joinToString { Formats.time(it) }}", modifier = Modifier.padding(top = 12.dp))
-                    Text("Compartimento ${treatment.compartimento} de 28")
+                    Text(if (treatment.compartimento in 1..4) "Casilla ${treatment.compartimento} de 4" else "Compartimento anterior ${treatment.compartimento}: requiere reasignación a casilla 1 a 4")
                     Text("Desde ${Formats.date(treatment.fechaInicio)}")
                     Text(treatment.fechaFin?.let { "Hasta ${Formats.date(it)}" } ?: "Sin fecha final", color = DispensaludColors.TextSecondary)
                     SecondaryButton("Editar tratamiento", { onEdit(treatment.id) }, Modifier.fillMaxWidth().padding(top = 12.dp), Icons.Outlined.Edit)
