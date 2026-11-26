@@ -34,12 +34,15 @@ class PrototypeFlowTest {
     }
 
     private fun reveal(text: String) {
+        // An edited TextField is already visible before its asynchronous save
+        // finishes. Wait for the persisted row before recreating/navigating.
+        val target = hasText(text) and !hasSetTextAction()
         ui.waitUntil(15_000) {
             try {
-                if (ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()) {
-                    ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+                if (ui.onAllNodes(target).fetchSemanticsNodes().isEmpty()) {
+                    ui.onNode(hasScrollToNodeAction()).performScrollToNode(target)
                 }
-                ui.onNodeWithText(text).performScrollTo()
+                ui.onNode(target).performScrollTo()
                 true
             } catch (_: AssertionError) { false }
         }
@@ -90,11 +93,11 @@ class PrototypeFlowTest {
         fill("Medicamento *", edited)
         click("Guardar tratamiento")
         reveal(edited)
-        ui.onNodeWithText(edited).performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText(edited) and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
         screenshot("treatments")
         ui.activityRule.scenario.recreate()
-        waitText(edited)
-        ui.onNodeWithText(edited).performScrollTo().assertIsDisplayed()
+        reveal(edited)
+        ui.onNode(hasText(edited) and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Volver").performClick()
         waitText("Buscar por nombre")
         ui.onNodeWithText("Historial", useUnmergedTree = true).performClick()

@@ -1,7 +1,7 @@
 # DispenSalud Android
 
 Proyecto actual: `D:/dispensalud-antigravity`. Paquete `com.dante.dispensalud`,
-versión `1.3-care-summary` (código 4), Kotlin, Compose Material 3, MVVM, Hilt,
+versión `1.3.1-care-summary` (código 5), Kotlin, Compose Material 3, MVVM, Hilt,
 coroutines, Room y Firebase Authentication/Firestore.
 
 ## Configurar y construir
@@ -86,6 +86,22 @@ oficial. Salud HTTPS y rechazo sin token fueron comprobados; el recorrido Androi
 con el modelo real utilizó registros sintéticos en servicios locales aislados.
 
 ## Repetir pruebas de integración
+
+La aceptación conjunta se ejecuta desde el repositorio web, con ambos APK
+construidos y un AVD de pruebas aislado activo:
+
+```powershell
+cd D:\dispensalud-web
+node web/tests/joint.product.mjs --android-root D:\dispensalud-antigravity --serial emulator-5560 --live-ai
+```
+
+El runner prepara cuentas y datos ficticios nuevos, inicia Django y dos JVM,
+y usa el SDK Auth, la fábrica de sesión Room/sincronización y las pantallas
+normales. El destino de Firestore Emulator solo puede construirse explícitamente
+desde pruebas debug, con proyecto `demo-dispensalud-web` y loopback 8089;
+la inyección normal sigue fijada al proyecto productivo. La clave del proveedor
+permanece en el servidor web. Resultados y capturas: `D:/dispensalud-web/build/joint-verification/`.
+Es una prueba de software/API con inferencia real; no del montaje físico.
 
 Para reglas y sincronización Room/Firestore, con Node y Java disponibles:
 

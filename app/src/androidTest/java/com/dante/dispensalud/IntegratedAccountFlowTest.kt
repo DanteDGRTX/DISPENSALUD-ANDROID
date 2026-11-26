@@ -40,9 +40,15 @@ class IntegratedAccountFlowTest {
         val user=AuthUser(uid,"Prueba local","local@example.test",true)
         val auth=MutableStateFlow<AuthSession>(AuthSession.Verified(user))
         val db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),AppDatabase::class.java).build()
+        // Controlled repository failure for the selection/navigation regression only.
+        // Real provider inference is covered separately by JointProductFlowTest.
+        val summaryInputs=java.util.concurrent.CopyOnWriteArrayList<CareSnapshot>()
         val session=AccountDataSession(uid,db,auth,RoomPatientRepository(db),RoomTreatmentRepository(db),RoomDoseRepository(db,zone,clock),
             RoomDeviceRepository(db,RemoteDataSource { AppResult.Failure(AppError(ErrorCode.REMOTE,"Sin equipo")) }),RoomAlertRepository(db),
-            clock=clock,zone=zone,dosePolicy=DoseGenerationPolicy())
+            clock=clock,zone=zone,dosePolicy=DoseGenerationPolicy(),careSummary=CareSummaryRepository {
+                summaryInputs += it
+                AppResult.Failure(AppError(ErrorCode.REMOTE,"Fallo controlado de prueba de selección"))
+            })
         try {
             runBlocking(Dispatchers.IO) {
                 session.patients.create(Patient(id="local-patient",nombre="PRUEBA UI INTEGRADA",edad=50,contactoEmergencia="Contacto ficticio"))
@@ -56,8 +62,12 @@ class IntegratedAccountFlowTest {
             } }
             fun waitText(text:String) { ui.waitUntil(20_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
             fun reveal(text:String) {
-                ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
-                ui.onNodeWithText(text).performScrollTo()
+                ui.waitUntil(20000) {
+                    try {
+                        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+                        ui.onNodeWithText(text).performScrollTo();true
+                    } catch (_: AssertionError) { false }
+                }
             }
             waitText("Tu panel de cuidado")
             ui.onNodeWithText("Pacientes",useUnmergedTree=true).performClick();waitText("PRUEBA UI INTEGRADA")
@@ -85,6 +95,22 @@ class IntegratedAccountFlowTest {
                 assertEquals("local-patient",(session.treatments.observeAll().first() as AppResult.Success).data.single().patientId)
                 assertEquals("PRUEBA UI EDITADA",(session.patients.observeAll().first() as AppResult.Success).data.single().nombre)
             }
+            // Returning with a retained dashboard resolves the first available patient.
+            // The selector's null value must not clear the summary's actual patient.
+            ui.onNodeWithText("Inicio",useUnmergedTree=true).performClick()
+            reveal("Generar resumen con IA");ui.onNodeWithText("Generar resumen con IA").performClick()
+            ui.waitUntil(10000) { summaryInputs.size==1 }
+            assertEquals("local-patient",summaryInputs.single().patientId)
+            assertEquals(1,summaryInputs.single().taken)
+            reveal("Reintentar resumen")
+            ui.onNodeWithText("Pacientes",useUnmergedTree=true).performClick()
+            waitText("Buscar por nombre")
+            ui.onNodeWithText("Inicio",useUnmergedTree=true).performClick()
+            reveal("Reintentar resumen")
+            current=current.plusSeconds(61)
+            reveal("Reintentar resumen");ui.onNodeWithText("Reintentar resumen").performClick()
+            ui.waitUntil(10000) { summaryInputs.size==2 }
+            assertEquals("local-patient",summaryInputs.last().patientId)
         } finally { runBlocking { session.close() } }
     }
 }

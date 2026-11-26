@@ -35,7 +35,9 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
     val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(selected) {
-        summary?.selectPatient(selected)
+        // Null means "first available" in this selector, not "no patient".
+        // The resolved DashboardData.patient above is the sole summary authority,
+        // including when this screen returns with a retained successful state.
         vm.selectPatient(selected)
         treatmentsVM.selectPatient(selected)
     }
