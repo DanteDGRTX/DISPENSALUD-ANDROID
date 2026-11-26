@@ -17,7 +17,7 @@ import org.json.JSONObject
 class CareSummaryHttp(base: String, http: OkHttpClient, allowLocal: Boolean = false) {
     private val origin = base.toHttpUrl()
     private val client = http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cache(null)
-        .readTimeout(35, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
+        .readTimeout(40, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS).build()
     init {
         require(origin.encodedPath == "/" && origin.query == null && origin.username.isEmpty() && origin.password.isEmpty())
         require(origin.scheme == "https" && origin.host in setOf("www.dispensalud.site","app.dispensalud.site") ||

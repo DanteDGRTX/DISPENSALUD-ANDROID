@@ -67,7 +67,7 @@ class CareSummaryViewModel(
                 if (error is CancellationException) throw error
                 emit(CareSummaryState.Error(AppError(ErrorCode.REMOTE,"No se pudo consultar el resumen. Puedes reintentar.")))
             }
-        }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0),CareSummaryState.Idle)
+        }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),CareSummaryState.Idle)
 
     private fun observe(id: String): Flow<AppResult<CareSnapshot>> = combine(
         treatments.observeAll(id),doses.observeAll(HistoryFilter(patientId=id)),alerts.observeAll(id),clock.ticks(),
@@ -82,7 +82,7 @@ class CareSummaryViewModel(
                 (al as AppResult.Success).data.count { it.patientId == id && !it.leida }))
         }
     }
-    fun selectPatient(id: String) {
+    fun selectPatient(id: String?) {
         if (selected.value != id) { enabled.value = null; selected.value = id }
     }
     fun generate() { enabled.value = selected.value; revision.value++ }

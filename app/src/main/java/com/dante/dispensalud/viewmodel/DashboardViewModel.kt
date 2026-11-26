@@ -28,7 +28,9 @@ class DashboardViewModel @Inject constructor(
         .flatMapLatest { selected ->
             flow {
                 selected?.let(DataConventions::validateId)
-                emitAll(patients.observeAll())
+                // Room also invalidates joined sync metadata when a dose changes.
+                // An unchanged patient list must not rebuild the entire dashboard.
+                emitAll(patients.observeAll().distinctUntilChanged())
             }.flatMapLatest { result ->
                 when (result) {
                     is AppResult.Failure -> flowOf<UiState<DashboardData>>(UiState.Error(result.error))

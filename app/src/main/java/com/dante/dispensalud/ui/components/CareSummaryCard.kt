@@ -10,21 +10,19 @@ import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.*
 
 @Composable
-fun CareSummaryCard(patientId: String, model: CareSummaryViewModel) {
-    LaunchedEffect(patientId) { model.selectPatient(patientId) }
-    val state by model.state.collectAsStateWithLifecycle()
+fun CareSummaryCard(patientId: String, state: CareSummaryState, onGenerate: () -> Unit) {
     DsCard {
         Text("Resumen de registros con IA",style=MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text("Solo se envían cantidades del día. Se usan los registros disponibles en este teléfono; sincroniza para incluir cambios de otros dispositivos.",style=MaterialTheme.typography.bodySmall)
         when (val current = state) {
-            CareSummaryState.Idle -> TextButton(onClick=model::generate) { Text("Generar resumen con IA") }
+            CareSummaryState.Idle -> TextButton(onClick=onGenerate) { Text("Generar resumen con IA") }
             CareSummaryState.Loading -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Generando resumen…") }
             CareSummaryState.Waiting -> Text("Los registros cambiaron. El resumen se actualizará respetando el intervalo entre consultas.")
             CareSummaryState.Insufficient -> Text("Datos insuficientes: se necesitan tratamientos activos y oportunidades cuyo horario ya llegó. No se generó un resultado de IA.")
             is CareSummaryState.Error -> {
                 OperationErrorText(current.error)
-                TextButton(onClick=model::generate) { Text("Reintentar resumen") }
+                TextButton(onClick=onGenerate) { Text("Reintentar resumen") }
             }
             is CareSummaryState.Ready -> {
                 if (current.patientId == patientId) {

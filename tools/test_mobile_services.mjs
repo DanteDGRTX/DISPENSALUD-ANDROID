@@ -47,11 +47,12 @@ try {
   await Promise.all([8004,8089,9098].map(free));
   assert.equal(command(['shell','getprop','sys.boot_completed']).trim(),'1');
   const env={...process.env,JAVA_HOME:process.env.JAVA_HOME??'C:/Program Files/Android/Android Studio/jbr',PYTHONUTF8:'1',PYTHONUNBUFFERED:'1'};
-  env.PATH=resolve(env.JAVA_HOME,'bin')+(process.platform==='win32'?';':':')+env.PATH;
+  env.PATH=resolve(env.JAVA_HOME,'bin')+(process.platform==='win32'?';':':')+(env.PATH??env.Path??'');
+  if(process.platform==='win32')delete env.Path;
   delete env.GOOGLE_APPLICATION_CREDENTIALS;delete env.DATABASE_URL;
   start(process.execPath,[firebase,'emulators:start','--config',resolve(webRoot,'web/firebase.test.json'),'--project','demo-dispensalud-web','--only','auth,firestore'],env,'emulators');
   await Promise.all([ready('http://127.0.0.1:8089/'),ready('http://127.0.0.1:9098/')]);
-  const serverEnv={...env,DJANGO_DEBUG:'1',DJANGO_SETTINGS_MODULE:'config.settings',DJANGO_DATA_DIR:resolve(output,'server-data'),
+  const serverEnv={...env,DJANGO_DEBUG:'1',DJANGO_SETTINGS_MODULE:'config.settings',DJANGO_DATA_DIR:resolve(output,'server-data-'+Date.now()),
     DJANGO_ALLOWED_HOSTS:'127.0.0.1,localhost',DISPENSALUD_FIREBASE_EMULATORS:'1',DISPENSALUD_DEVICES_ENABLED:'1',
     FIRESTORE_EMULATOR_HOST:'127.0.0.1:8089',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9098',GCLOUD_PROJECT:'demo-dispensalud-web',
     DISPENSALUD_AI_ENABLED:live?'1':'0',DISPENSALUD_AI_LOCAL_CONFIG:'0',GEMINI_API_KEY:''};
@@ -74,11 +75,12 @@ try {
   if(live)runArgs.push('-e','careSummaryLive','true');
   runArgs.push('com.dante.dispensalud.test/androidx.test.runner.AndroidJUnitRunner');
   const result=command(runArgs);await writeFile(resolve(output,'instrumentation.log'),result);
-  assert(result.includes('OK (2 tests)'),result);
+  assert(result.includes('OK (3 tests)'),result);
   const device=JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-device-result.json']));
   const summary=live?JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-live-summary-result.json'])):null;
-  await writeFile(resolve(output,'result.json'),JSON.stringify({device,summary,productionDataChanged:false},null,2));
-  console.log(JSON.stringify({device,summary,productionDataChanged:false}));
+  const photos=JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-photo-result.json']));
+  await writeFile(resolve(output,'result.json'),JSON.stringify({device,summary,photos,productionDataChanged:false},null,2));
+  console.log(JSON.stringify({device,summary,photos,productionDataChanged:false}));
 }finally {
   for(const port of [8004,8089,9098])spawnSync(adb,['-s',serial,'reverse','--remove','tcp:'+port],{windowsHide:true,stdio:'ignore'});
   for(const child of processes.reverse())await stop(child);

@@ -23,11 +23,19 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
     onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true, doseActions: DoseActionsViewModel? = null,
     summary: CareSummaryViewModel? = null) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    // Keep inference observed for the whole screen; scrolling a lazy card must not cancel it.
+    val summaryState=if(summary==null) CareSummaryState.Idle else summary.state.collectAsStateWithLifecycle().value
+    val summaryPatient=(state as? UiState.Success)?.data?.patient?.id
+    LaunchedEffect(summary,summaryPatient,state is UiState.Error,state == UiState.Empty) {
+        if(state is UiState.Success || state is UiState.Error || state == UiState.Empty)
+            summary?.selectPatient(summaryPatient)
+    }
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
     val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(selected) {
+        summary?.selectPatient(selected)
         vm.selectPatient(selected)
         treatmentsVM.selectPatient(selected)
     }
@@ -56,7 +64,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
             is UiState.Error -> item { ErrorState(current.error, vm::retry) }
             is UiState.Success -> {
                 val data = current.data
-                if (!demoMode && summary != null) item { CareSummaryCard(data.patient.id,summary) }
+                if (!demoMode && summary != null) item { CareSummaryCard(data.patient.id,summaryState,summary::generate) }
                 item {
                     DsCard(onClick = { onTreatments(data.patient.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {

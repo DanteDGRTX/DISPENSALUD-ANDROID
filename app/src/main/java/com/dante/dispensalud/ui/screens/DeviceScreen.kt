@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dante.dispensalud.viewmodel.DeviceViewModel
+import com.dante.dispensalud.ui.util.Formats
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,7 +51,7 @@ fun DeviceScreen(model: DeviceViewModel = hiltViewModel()) {
             val edit=d.getString("role")!="viewer"
             Text(d.getString("name"),style=MaterialTheme.typography.titleLarge)
             Text("Permiso: "+when(d.getString("role")){"owner"->"Propietario";"caregiver"->"Cuidador";else->"Usuario de consulta"})
-            Text(if(d.isNull("lastSeen")) "Aún no conectado" else "Última conexión: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(d.getLong("lastSeen"))))
+            Text(if(d.isNull("lastSeen")) "Aún no conectado" else "Última conexión (Perú): "+Formats.dateTime(java.time.Instant.ofEpochMilli(d.getLong("lastSeen"))))
             if(d.getJSONArray("lowStock").length()>0) Text("Quedan pocas unidades. Revisa y repón las casillas "+d.getJSONArray("lowStock"))
             val slots=remember(d.toString()) { d.getJSONArray("slots").objects().map { JSONObject(it.toString()) } }
             val treatments=d.getJSONArray("treatments").objects()
@@ -79,6 +80,10 @@ fun DeviceScreen(model: DeviceViewModel = hiltViewModel()) {
             Text("Actividad reciente del equipo",style=MaterialTheme.typography.titleLarge)
             Text("Acceso detectado no equivale a una toma confirmada.")
             d.getJSONArray("events").objects().forEach { event ->
+                val observed=event.optLong("observedAt",0)
+                Text(if(observed>0) "Observado (Perú): "+Formats.dateTime(java.time.Instant.ofEpochMilli(observed)) else "Hora de observación desconocida")
+                val received=event.optLong("receivedAt",0)
+                if(received>0)Text("Recibido (Perú): "+Formats.dateTime(java.time.Instant.ofEpochMilli(received)))
                 Text("Casilla "+event.getInt("slot")+" · "+when(event.getString("kind")) {
                     "ACCESS"->if(event.optBoolean("late")) "Acceso tardío detectado" else "Acceso detectado";"ALERT"->"Recordatorio";"SILENCED"->"Sonido silenciado";else->"Sin acceso dentro del plazo"
                 }+if(event.optBoolean("stockApplied")) " · Stock estimado actualizado" else "")

@@ -101,6 +101,9 @@ class MobileServicesFlowTest {
                 ui.waitUntil(45000) { answers.size==1 || failures.isNotEmpty() };assertTrue(failures.toString(),failures.isEmpty());ui.waitForIdle()
                 assertTrue(answers.single().provider.startsWith("gemini-"));assertEquals(2,snapshots.single().pending)
                 ui.onNodeWithText(answers.single().text).assertExists()
+                // The live provider must see the same minimum interval as production users.
+                // JVM tests use virtual time; this real inference test deliberately waits.
+                delay(61000)
                 current=current.plusSeconds(61)
                 withContext(Dispatchers.IO) { assertTrue(session.doses.recordManual("mobile-dose-a",current) is AppResult.Success) }
                 ui.waitUntil(45000) { answers.size==2 || failures.isNotEmpty() };assertTrue(failures.toString(),failures.isEmpty());ui.waitForIdle()
@@ -146,6 +149,41 @@ class MobileServicesFlowTest {
                 withContext(Dispatchers.Main) { sessions.signOut() }
                 ui.waitUntil(5000) { vm.state.value.detail==null && vm.state.value.credential.isEmpty() }
             } finally { auth.signOut();app.delete() }
+        }
+    }
+    @Test fun photoViewModelConfirmsActualUploadsAndKeepsTheLegacyFile() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("mobileLocalServices")=="true")
+        runBlocking {
+            val (app,auth)=account();val user=requireNotNull(auth.currentUser)
+            val sessions=Sessions(AuthUser(user.uid,"FICTICIO","fixture@example.test",true))
+            val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+            val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+            val repository=com.dante.dispensalud.data.photos.PrivatePhotoRepository(context,sessions,auth,client,scope,
+                com.dante.dispensalud.data.photos.PhotoHttp("http://127.0.0.1:8004",client,true))
+            val model=withContext(Dispatchers.Main) { PrivatePhotoViewModel(repository) }
+            val factory=object:androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T:androidx.lifecycle.ViewModel> create(modelClass:Class<T>)=model as T
+            }
+            val local=File(context.cacheDir,"mobile-legacy-photo.png")
+            local.outputStream().use { stream -> android.graphics.Bitmap.createBitmap(80,80,android.graphics.Bitmap.Config.ARGB_8888)
+                .apply { eraseColor(android.graphics.Color.BLUE) }.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream) }
+            try {
+                ui.setContent { androidx.compose.runtime.CompositionLocalProvider(com.dante.dispensalud.ui.components.LocalPrivatePhotoModelFactory provides factory) {
+                    DispensaludTheme { com.dante.dispensalud.ui.components.PrivatePhotoControls("profile","FICTICIO",android.net.Uri.fromFile(local).toString(),allowPick=false) }
+                } }
+                ui.waitUntil(20000) { model.state.value.uid!=null && !model.state.value.busy && !model.state.value.blocked }
+                ui.onNodeWithText("Subir foto local / reintentar").performClick()
+                ui.waitUntil(20000) { model.state.value.confirmedMutation!=null && !model.state.value.busy }
+                assertNotNull(model.state.value.metadata.photoId);assertTrue(local.exists())
+                assertNotNull(repository.load("profile",true).bytes)
+                ui.onNodeWithText("Foto compartida y confirmada.").assertExists()
+                ui.onNodeWithText("Eliminar foto compartida").performClick()
+                ui.waitUntil(20000) { model.state.value.metadata.photoId==null && !model.state.value.busy }
+                assertNull(repository.load("profile",true).metadata.photoId);assertTrue(local.exists())
+                sessions.signOut();ui.waitUntil(5000) { model.state.value.uid==null && model.state.value.bytes==null }
+                File(context.cacheDir,"mobile-photo-result.json").writeText(JSONObject().put("realLocalApi",true)
+                    .put("viewModelUiFlow",true).put("uploadDeleteConfirmed",true).put("legacyFileRetained",local.exists()).toString())
+            } finally { scope.cancel();auth.signOut();app.delete() }
         }
     }
 }

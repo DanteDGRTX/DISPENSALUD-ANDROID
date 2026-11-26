@@ -30,10 +30,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 @EntryPoint @InstallIn(SingletonComponent::class)
 interface PhotoAccess { fun photoViewModelFactory():PrivatePhotoViewModel.Factory }
 
+val LocalPrivatePhotoModelFactory=staticCompositionLocalOf<androidx.lifecycle.ViewModelProvider.Factory?> { null }
+
 @Composable
 private fun photoModel(subject:String):PrivatePhotoViewModel? {
     val context=LocalContext.current
-    val factory=remember(context) { runCatching {
+    val factory=LocalPrivatePhotoModelFactory.current ?: remember(context) { runCatching {
         EntryPointAccessors.fromApplication(context.applicationContext,PhotoAccess::class.java).photoViewModelFactory()
     }.getOrNull() }
     val model=if(factory==null)null else viewModel<PrivatePhotoViewModel>(key="private-photo:$subject",factory=factory)
