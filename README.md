@@ -103,6 +103,17 @@ la inyección normal sigue fijada al proyecto productivo. La clave del proveedor
 permanece en el servidor web. Resultados y capturas: `D:/dispensalud-web/build/joint-verification/`.
 Es una prueba de software/API con inferencia real; no del montaje físico.
 
+Para comprobar solo equipos y fotos privadas, sin contar una inferencia omitida:
+
+```powershell
+cd D:\dispensalud-antigravity
+node tools/test_mobile_services.mjs --web-root D:\dispensalud-web --serial emulator-5560 --output build/audit-four-courses/services
+```
+
+Ese comando ejecuta dos pruebas reales contra servicios locales aislados y
+registra cero omisiones. `--live-ai` añade la prueba de inferencia del proveedor
+y exige la credencial privada del servidor; entonces son tres pruebas.
+
 Para reglas y sincronización Room/Firestore, con Node y Java disponibles:
 
 ```powershell

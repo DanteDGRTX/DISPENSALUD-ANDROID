@@ -12,7 +12,7 @@ const args=process.argv.slice(2),value=name=>args[args.indexOf(name)+1];
 assert(args.includes('--web-root')&&args.includes('--serial'),'Provide --web-root and --serial explicitly.');
 const webRoot=resolve(value('--web-root')),serial=value('--serial'),live=args.includes('--live-ai');
 assert(/^emulator-\d+$/.test(serial),'Only an explicit Android emulator is allowed.');
-const output=resolve(root,'build/mobile-audit/services');await mkdir(output,{recursive:true});
+const output=args.includes('--output')?resolve(value('--output')):resolve(root,'build/mobile-audit/services');await mkdir(output,{recursive:true});
 const sdk=process.env.ANDROID_SDK_ROOT??resolve(process.env.LOCALAPPDATA??'', 'Android/Sdk');
 const adb=resolve(sdk,'platform-tools',process.platform==='win32'?'adb.exe':'adb');
 const python=resolve(webRoot,process.platform==='win32'?'web/.venv/Scripts/python.exe':'web/.venv/bin/python');
@@ -71,16 +71,22 @@ try {
   for(const port of [8004,8089,9098])command(['reverse','tcp:'+port,'tcp:'+port]);
   command(['install','-r',resolve(root,'app/build/outputs/apk/debug/app-debug.apk')]);
   command(['install','-r',resolve(root,'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')]);
-  const runArgs=['shell','am','instrument','-w','-e','class','com.dante.dispensalud.MobileServicesFlowTest','-e','mobileLocalServices','true'];
+  const testClass='com.dante.dispensalud.MobileServicesFlowTest';
+  // Do not count an assumption-skipped live inference as a passed service test.
+  const selected=live?testClass:[testClass+'#deviceCreationUsesActualApiAndForeignAccountIsDenied',
+    testClass+'#photoViewModelConfirmsActualUploadsAndKeepsTheLegacyFile'].join(',');
+  const runArgs=['shell','am','instrument','-w','-e','class',selected,'-e','mobileLocalServices','true'];
   if(live)runArgs.push('-e','careSummaryLive','true');
   runArgs.push('com.dante.dispensalud.test/androidx.test.runner.AndroidJUnitRunner');
   const result=command(runArgs);await writeFile(resolve(output,'instrumentation.log'),result);
-  assert(result.includes('OK (3 tests)'),result);
+  const expectedTests=live?3:2;
+  assert(result.includes(`OK (${expectedTests} tests)`),result);
   const device=JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-device-result.json']));
   const summary=live?JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-live-summary-result.json'])):null;
   const photos=JSON.parse(command(['shell','run-as','com.dante.dispensalud','cat','cache/mobile-photo-result.json']));
-  await writeFile(resolve(output,'result.json'),JSON.stringify({device,summary,photos,productionDataChanged:false},null,2));
-  console.log(JSON.stringify({device,summary,photos,productionDataChanged:false}));
+  const tests={executed:expectedTests,passed:expectedTests,skipped:0,liveAiSelected:live};
+  await writeFile(resolve(output,'result.json'),JSON.stringify({tests,device,summary,photos,productionDataChanged:false},null,2));
+  console.log(JSON.stringify({tests,device,summary,photos,productionDataChanged:false}));
 }finally {
   for(const port of [8004,8089,9098])spawnSync(adb,['-s',serial,'reverse','--remove','tcp:'+port],{windowsHide:true,stdio:'ignore'});
   for(const child of processes.reverse())await stop(child);
