@@ -1,195 +1,117 @@
-# Dispensalud Android
+# DispenSalud Android
 
-Prototipo funcional para el seguimiento de pacientes, tratamientos y dosis.
-Interfaz en español con Kotlin, Jetpack Compose y Material 3 en modo oscuro.
-Incluye autenticación real, datos separados por cuenta y sincronización con
-Firebase Firestore. Funciona sin dispensador físico.
+Proyecto actual: `D:/dispensalud-antigravity`. Paquete `com.dante.dispensalud`,
+versión `1.3-care-summary` (código 4), Kotlin, Compose Material 3, MVVM, Hilt,
+coroutines, Room y Firebase Authentication/Firestore.
 
-Web pública: **https://www.dispensalud.site**. El repositorio personal es privado:
-[DISPENSALUD-ANDROID](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID), rama
-principal **`master`**. La entrega de fotos privadas se identifica con la etiqueta
-**`prototipo-fotos-privadas-20261116`**; las etiquetas y ramas anteriores se conservan.
-Consulta [la entrega y su validación](PUBLICACION_PRIVADA.md) y el
-[contrato de fotos](PRIVATE_PHOTOS.md).
+## Configurar y construir
 
-## Funciones disponibles
+Abra esta carpeta en Android Studio. Instale SDK 37 y las herramientas solicitadas
+por el wrapper de Gradle; el proyecto declara daemon JDK 25 en
+`gradle/gradle-daemon-jvm.properties`. El SDK se configura en `local.properties`,
+excluido de Git. Las versiones están fijadas en el catálogo y los lockfiles.
 
-- **Autenticación:** registro con correo y contraseña, verificación y reenvío de
-  correo, inicio de sesión, recuperación, restauración y cierre de sesión.
-- **Aislamiento por cuenta:** base Room propia por UID, operaciones y tareas
-  revocadas al cambiar de sesión. Usuario/Cuidador es una preferencia de
-  presentación y no concede acceso a otras cuentas.
-- **Sincronización:** réplica privada en Firestore, cola durable, recuperación
-  offline, reintentos, IDs estables, revisiones, bajas lógicas y resolución de
-  conflictos. La cabecera muestra el estado real y permite actualizar o revisar.
-- **Pacientes:** creación, búsqueda y edición; contacto de emergencia, notas y
-  foto local opcional. Las URI antiguas se conservan y solo se suben por petición.
-- **Fotos privadas de perfil y pacientes:** subida explícita a Django, lectura
-  con token Firebase, sustitución/eliminación y caché privada por UID. La web y
-  Android comparten referencias remotas; no se usa Firebase Storage ni base64 en
-  Firestore. Los dibujos Usuario/Cuidador siguen siendo recursos de presentación.
-- **Tratamientos:** creación y edición de medicamento, dosis, horarios, fechas,
-  compartimento y actividad; conservación del historial al desactivar. Incluye
-  flujo de extracción de borrador revisable de receta médica (`PrescriptionExtractionDraft`)
-  mediante intermediario autenticado (`POST /api/ai/v1/prescriptions/extract/`),
-  con estados de carga, cancelación, extracción parcial/incompleta, error con
-  reintento, confirmación humana obligatoria de medicamento/dosis/horarios y
-  alternativa de registro manual conservando el borrador. Ver
-  [contrato del intermediario IA](AI_PRESCRIPTION_CONTRACT.md).
-- **Agenda de dosis:** generación idempotente desde el momento actual para los
-  próximos 7 días, horizonte configurable y zona `America/Lima`. Los cambios de
-  agenda reconcilian pendientes futuros afectados sin inventar historial pasado.
-- **Registro manual:** toma u omisión con confirmación explícita y procedencia
-  visible. Las tomas requieren fecha y hora reales y no admiten futuro. No se
-  marca una omisión automáticamente por el paso del tiempo.
-- **Inicio e historial:** próxima dosis, eventos del día, progreso, filtros y
-  adherencia. Las dosis futuras no cuentan en el denominador de oportunidades
-  vencidas; las pendientes vencidas se distinguen de las omisiones confirmadas.
-- **Alertas:** consulta, filtros y marcado como leídas de los registros existentes.
-- **Demostración:** datos ficticios independientes, recursos de marca locales y
-  barra curva. La demostración nunca se sincroniza con una cuenta real.
-
-La sincronización trabaja **con la app abierta** y recupera la cola al volver a
-abrirla. No se garantiza ejecución continua en segundo plano. La imagen del
-PillBox Pro es de referencia: se mantiene **Sin dispositivo vinculado**, sin
-inventar batería, stock, dispensación o ingestión verificada por hardware.
-
-## Configuración y compilación
-
-Paquete Android: `com.dante.dispensalud`. Android mínimo: API 24 (Android 7.0).
-SDK de compilación: API 37. Room es la fuente de lectura; Hilt proporciona
-repositorios y ViewModel de la sesión. Firebase usa BoM y version catalog.
+Descargue `app/google-services.json` para la app Android `com.dante.dispensalud`
+del proyecto Firebase `dispensalud-130f5`. Es configuración pública de cliente,
+no una cuenta de servicio; queda excluida de Git. Use correo/contraseña con
+verificación y las reglas existentes de propietario. No publique reglas o índices
+de otro entorno para ejecutar pruebas locales.
 
 ```powershell
-git clone --branch master https://github.com/DanteDGRTX/DISPENSALUD-ANDROID.git
-cd DISPENSALUD-ANDROID
+cd D:\dispensalud-antigravity
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
-Para consultar exactamente esta versión guardada:
+APK para instalar como actualización, conservando datos:
+`D:/dispensalud-antigravity/app/build/outputs/apk/debug/app-debug.apk`.
+Es un APK debug de pruebas; no es una publicación de Play Store.
 
-```powershell
-git switch --detach prototipo-fotos-privadas-20261116
-```
+## Recorrido y responsabilidad de los datos
 
-1. Abre el proyecto en Android Studio e instala el SDK API 37. Usa el JDK de
-   Android Studio para iniciar el wrapper; la configuración del daemon de Gradle
-   declara Java 25 mediante toolchains. Configura el SDK local desde Android
-   Studio o en un `local.properties` propio, excluido de Git.
-2. Configura la aplicación Android `com.dante.dispensalud` en Firebase. El proyecto
-   de esta entrega es **dispensalud-130f5**, con Firestore **(default)** y plan Spark.
-3. Coloca el archivo descargado de Firebase en **`app/google-services.json`**.
-   Comprueba su package/applicationId. El archivo no se distribuye en este repositorio.
-4. Habilita **Authentication → Correo/contraseña** y crea Firestore si preparas
-   un proyecto nuevo. Revisa y publica **`firestore.rules`** únicamente en el
-   proyecto elegido. Las reglas exigen propietario y correo verificado, validan
-   campos y revisiones y prohíben borrados físicos y resurrección de bajas.
-5. No se requieren índices compuestos adicionales; `firestore.indexes.json`
-   conserva la configuración base. No reemplaces índices personalizados de otro
-   entorno sin revisarlos. No se necesitan Blaze, Storage ni Functions.
+La cuenta verificada abre una base Room por UID, sin importar datos de demo.
+Pacientes, tratamientos, horarios, registros manuales y alertas mantienen sus IDs
+y sincronizan con Firestore mediante cola durable, revisiones y bajas lógicas.
+La demo usa otra base. Cerrar sesión revoca repositorios y ViewModels; la caché
+persistente de cada UID permanece aislada para recuperar su trabajo offline.
 
-```powershell
-.\gradlew.bat testDebugUnitTest jacocoDebugUnitTestReport lintDebug assembleDebug
-```
+Desde Inicio se elige un paciente; Pacientes permite crear/editar, Tratamientos
+gestiona agenda y receta revisable, Historial registra explícitamente tomas u
+omisiones, Alertas marca lecturas y Mi cuenta conserva preferencias y fotos.
+El ViewModelStore pertenece a la sesión y sobrevive a la recreación de Activity.
+Las vistas observan estado con ciclo de vida y envían acciones a ViewModels.
+Las operaciones de fotos también pasan por ViewModel; la vista solo decodifica
+imágenes locales para presentarlas y utiliza el selector de archivos de Android.
 
-APK local: **`app/build/outputs/apk/debug/app-debug.apk`**.
-En el equipo de desarrollo: `D:\dispensalud-codex\app\build\outputs\apk\debug\app-debug.apk`.
-Instálalo como actualización para conservar los datos; no hace falta desinstalar.
-La etiqueta guarda el código fuente, sin incorporar el APK al historial de Git.
-La [Release de fotos privadas](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID/releases/tag/prototipo-fotos-privadas-20261116)
-distribuye el APK solicitado y su SHA-256 fuera del historial Git. Es un prototipo
-debug de pruebas, no una versión Play Store. El origen predeterminado de la API de
-fotos es `https://www.dispensalud.site`; la variante de validación y su compilación
-se documentan en [PRIVATE_PHOTOS.md](PRIVATE_PHOTOS.md).
+Room es la fuente de lectura. La sincronización se ejecuta con la app abierta;
+no se prometen alarmas persistentes ni ejecución continua en segundo plano.
+Los resultados manuales y ACCESS/SILENCED no verifican ingestión física.
 
-## Pruebas y validación
+Mi pastillero utiliza el mismo `/api/devices/v1/` de la web, con credencial de
+usuario; la clave propia del ESP32 se muestra solo al crearla/renovarla. Tiene
+cuatro casillas de acceso manual, sensores y recordatorios, sin motor ni batería
+medida. Fechas de seguimiento y actividad usan `America/Lima`; se distingue hora
+de observación desconocida y recepción. El circuito requiere prueba física con Luis.
 
-La entrega de fotos se probó localmente sobre código Android `0689ec0` y web
-`3239f50`: 151 pruebas JVM/Robolectric declaradas, **150 correctas y una omitida**
-(la integración que necesita Firestore Emulator); cero fallos. Dos pruebas
-instrumentadas en Small_Phone, con navegador real, Django Windows y Auth/Firestore
-Emulator, comprobaron perfil/paciente en ambos sentidos, sustitución, eliminación,
-otra cuenta y persistencia después de detener/reinstalar el APK con `install -r`.
-La segunda lectura se hizo sin conexión al servidor de fotos y conservó el archivo
-local antiguo. `assembleDebug` y `assembleDebugAndroidTest` terminaron correctamente.
+## IA del panel y recetas
 
-El **16 de noviembre de 2026 el usuario confirmó** que la versión de fotos privadas
-ya estaba instalada en AWS y que la prueba manual Android ↔ web fue correcta.
-Esta confirmación es distinta de las pruebas automatizadas locales: al publicar
-en GitHub no se accedió ni modificó AWS, Firebase o el sitio desplegado. No se
-afirma una nueva medición del servidor ni una auditoría remota.
+«Generar resumen con IA» obtiene los contadores actuales de los repositorios de
+la cuenta: tratamientos activos, oportunidades vencidas del día, registros
+TAKEN/LATE, MISSED, pendientes y alertas sin leer. Las futuras no cuentan como
+incumplidas. Los cambios relevantes invalidan el resumen anterior; no se envía
+una petición por recomposición. Hay caché en memoria hasta cinco minutos por
+snapshot y un intervalo mínimo de sesenta segundos entre solicitudes.
 
-Resultados anteriores conservados como historia del prototipo, sin repetirlos
-durante esta publicación:
+`POST /api/ai/v1/care-summary/` recibe Bearer Firebase, patientId, requestId UUID,
+fingerprint y snapshot. El servidor verifica la cuenta y propiedad del paciente.
+Al proveedor solo envía contadores: sin IDs, nombres, contactos, fotos, textos de
+medicamento ni fechas. El resultado contiene estado, modelo, generación y
+fingerprint; una respuesta de otro snapshot/paciente/sesión se descarta.
 
-| Validación histórica de la versión integrada | Resultado |
-|---|---|
-| JVM, Room, ViewModel, navegación y Compose | **146 pruebas aprobadas**, sin fallos ni omisiones dentro de Emulator Suite |
-| Reglas Firestore en Emulator Suite | **13 pruebas aprobadas**: propietario, cuenta ajena, anónimo, campos, agenda, registro manual y bajas |
-| Integración REST con Firestore Emulator | Dos bases independientes: generación estable, intercambio de cambios, conflictos, aislamiento y bajas |
-| Persistencia | Migraciones 1→3 y 2→3, cola/conflictos conservados, reinicio offline y recuperación sin duplicados |
-| Pixel_10_Pro_XL | **5 pruebas instrumentadas aprobadas**: recorrido integrado en Room en memoria y componentes de interfaz |
-| Compilación | `assembleDebug` y `assembleDebugAndroidTest`: **BUILD SUCCESSFUL** |
-| Firebase real, diagnóstico previo | Descarga, subida, actualización remota, edición offline y reapertura verificadas en Pixel |
-| Pruebas manuales posteriores | **El usuario confirmó que las pruebas entre dispositivos y cuentas terminaron correctamente**, antes de guardar esta versión |
+La tarjeta muestra carga, espera, resultado fechado, datos insuficientes o error
+con reintento. Usa los datos disponibles en el teléfono y lo indica: sincronizar
+incorpora cambios de otros dispositivos. No inventa registros ni reemplaza un
+error con texto presentado como IA. Las demás funciones siguen disponibles.
+No diagnostica ni cambia dosis o tratamientos. La extracción de recetas conserva
+su confirmación humana y su [contrato](AI_PRESCRIPTION_CONTRACT.md).
 
-Las pruebas automáticas locales no sustituyen las comprobaciones contra Firebase
-real. La confirmación manual posterior procede del usuario; esta publicación no
-repite ese recorrido ni modifica las reglas desplegadas. El rechazo de permisos
-registrado durante la entrega inicial queda como evidencia histórica, no como
-estado actual confirmado. Al preparar otro entorno deben publicarse las reglas
-compatibles antes de sincronizar. Actualiza ambos dispositivos al APK integrado.
+El origen de ambas API y fotos es `https://www.dispensalud.site`. Solo debug admite
+`-PphotoApiBaseUrl=http://127.0.0.1:8004` o `http://10.0.2.2:8004` para pruebas;
+el APK entregado debe reconstruirse sin esa opción. El proveedor se configura
+exclusivamente en Django con `DISPENSALUD_AI_ENABLED`, `GEMINI_API_KEY` y
+`DISPENSALUD_AI_MODEL`, o el mecanismo privado local del backend. Ninguna clave
+del proveedor pasa a BuildConfig, recursos ni al APK.
 
-Para repetir reglas e integración local, instala Node.js y las dependencias del
-lockfile y usa Java compatible con Firebase Emulator Suite:
+La API de resumen quedó activada en la release `cps-ai-134f7b5d0fe6` del servidor
+oficial. Salud HTTPS y rechazo sin token fueron comprobados; el recorrido Android
+con el modelo real utilizó registros sintéticos en servicios locales aislados.
+
+## Repetir pruebas de integración
+
+Para reglas y sincronización Room/Firestore, con Node y Java disponibles:
 
 ```powershell
 npm ci
 npm run test:sync
 ```
 
-Ese comando inicia únicamente Firestore Emulator en `127.0.0.1:8088`, con el
-proyecto demo `demo-dispensalud-sync`, ejecuta reglas, pruebas JVM y compilación.
-Ejecutando `testDebugUnitTest` fuera de Suite, la prueba de integración que requiere
-ese emulador se omite deliberadamente. Informes locales: `app/build/reports/`.
+Usa únicamente `demo-dispensalud-sync` y Firestore Emulator en 8088. Fuera de
+ese entorno se omite deliberadamente una prueba JVM; no equivale a verificar
+Firestore productivo. Las pruebas JVM/Robolectric y sus dobles se distinguen
+de las instrumentadas y de los servicios externos en [la matriz](MOBILE_CRITERIA.md).
 
-Las pruebas instrumentadas y las de Firebase real son optativas; consulta los
-recorridos documentados antes de ejecutarlas sobre una instalación con datos.
-La prueba real de diagnóstico exige activación explícita y no crea cuentas.
-No envíes contraseñas ni tokens por incidencias o por el chat.
+Con un emulador Android de prueba arrancado y los APK anteriores construidos:
 
-## Pendientes
+```powershell
+node tools/test_mobile_services.mjs --web-root D:\dispensalud-web --serial emulator-5560
+```
 
-- **Hardware:** vinculación, comunicación con el dispensador, stock/batería
-  medidos, dispensación y validación física. Ninguna de estas acciones está implementada.
-- **Notificaciones y segundo plano:** alarmas del sistema y planificación
-  persistente fuera del primer plano.
-- **IA (extracción de borradores de receta):** flujo cliente Android, contrato
-  del intermediario autenticado (`POST /api/ai/v1/prescriptions/extract/`),
-  validación de esquemas, revisión humana obligatoria y pruebas locales con
-  `MockWebServer`/Robolectric/Compose implementados. Queda pendiente desplegar
-  el endpoint intermediario en el backend y configurar las credenciales privadas
-  del proveedor de IA en el servidor para ejecutar inferencia real en vivo.
-- **Play Store:** preparación de firma de distribución, políticas y privacidad,
-  pruebas de publicación y entrega en Google Play. Esta versión es un APK debug local.
+El runner exige puertos 8004/8089/9098 libres, inicia servicios propios, migra una
+BD aislada y usa cuentas ficticias locales. Comprueba alta/permisos del equipo y
+subida/borrado de fotos desde ViewModel. `--live-ai` habilita explícitamente dos
+inferencias reales con registros sintéticos guardados en Room; requiere la clave
+privada del servidor o `GEMINI_API_KEY` y consume cuota. Sin ese indicador no
+atribuye resultados al proveedor. La configuración del proyecto no cambia.
 
-El registro manual y las métricas son informativos y no constituyen una evaluación clínica.
-
-## Documentación
-
-- [Versión integrada: contratos, agenda, registro manual y prueba](INTEGRATED_VERSION.md)
-- [Contrato del intermediario autenticado de IA para recetas](AI_PRESCRIPTION_CONTRACT.md)
-- [Fotos privadas: diagnóstico, API, caché y pruebas](PRIVATE_PHOTOS.md)
-- [Publicación privada, instalación, actualización y reversión](PUBLICACION_PRIVADA.md)
-- [Sincronización: cola, reglas y publicación](FIRESTORE_SYNC.md)
-- [Firebase Auth: configuración y recorrido de acceso](FIREBASE_AUTH.md)
-- [Aislamiento local por cuenta](LOCAL_ACCOUNTS.md)
-- [Contrato de datos y ViewModel](DATA_LAYER.md)
-- [Diagnóstico previo de Firebase real](REAL_FIREBASE_DIAGNOSTIC.md)
-- [Presentación y perfiles Usuario/Cuidador](design/PRESENTATION_PROFILES.md)
-- [Recursos originales de marca y PillBox Pro](design/BRAND_ASSETS.md)
-- [Historial del prototipo](PROTOTYPE.md)
-
-El repositorio contiene código, reglas, esquemas, recursos de la app y pruebas
-con datos sintéticos. Contraseñas, tokens, cuentas de servicio, configuración
-local de Firebase/SDK, datos reales de pacientes, bases de datos, archivos de
-compilación y APK quedan fuera de Git.
+Registros e informes están en `build/mobile-audit/` y `app/build/reports/`, fuera
+de Git. El runner detiene sus servicios y elimina sus redirecciones ADB.
+La matriz registra qué se ejecutó, sus resultados y los límites de la entrega.
