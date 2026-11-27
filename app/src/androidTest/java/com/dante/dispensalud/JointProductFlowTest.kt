@@ -70,15 +70,23 @@ class JointProductFlowTest {
     private fun fill(text: String, value: String) = ui.onNodeWithText(text).performScrollTo().performTextReplacement(value)
 
     @Test fun sharedWebAndroidProduct() {
-        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("jointLocalServices") == "true")
+        val production = InstrumentationRegistry.getArguments().getString("jointProductionServices") == "true"
+        Assume.assumeTrue(production || InstrumentationRegistry.getArguments().getString("jointLocalServices") == "true")
         runBlocking {
             val fixture = JSONObject(File(context.cacheDir,"joint-fixture.json").readText())
             val phase = InstrumentationRegistry.getArguments().getString("jointPhase") ?: "sync"
-            val app = FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
+            val options = if (production) FirebaseApp.getInstance().options else FirebaseOptions.Builder()
                 .setProjectId("demo-dispensalud-web").setApiKey("demo-key")
-                .setApplicationId("1:123456789:android:abcdef123456").build(), "joint-"+UUID.randomUUID())
-            val firebaseAuth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1",9098) }
-            val firestore = FirebaseFirestore.getInstance(app).apply { useEmulator("127.0.0.1",8089) }
+                .setApplicationId("1:123456789:android:abcdef123456").build()
+            if (production) {
+                assertEquals("dispensalud-130f5",options.projectId)
+                assertTrue(fixture.getString("uidA").startsWith("at-"))
+                assertTrue(fixture.getString("uidB").startsWith("at-"))
+            }
+            val app = FirebaseApp.initializeApp(context,options,"joint-"+UUID.randomUUID())
+            val firebaseAuth = FirebaseAuth.getInstance(app).apply { if (!production) useEmulator("127.0.0.1",9098) }
+            val firestore = FirebaseFirestore.getInstance(app).apply { if (!production) useEmulator("127.0.0.1",8089) }
+            val apiBase = if (production) "https://www.dispensalud.site" else "http://127.0.0.1:8005"
             val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
             val auth = FirebaseAuthRepository(FirebaseAuthClient(firebaseAuth),scope)
             val profiles = LocalProfilePreferences(context)
@@ -92,7 +100,7 @@ class JointProductFlowTest {
                 chain.proceed(chain.request())
             }.build()
             val remote = RemoteCareSummaryRepository(auth,FirebasePrescriptionTokenProvider(firebaseAuth),
-                CareSummaryHttp("http://127.0.0.1:8005",http,true))
+                CareSummaryHttp(apiBase,http,!production))
             val snapshots = CopyOnWriteArrayList<CareSnapshot>()
             val answers = CopyOnWriteArrayList<CareSummary>()
             val assistant = CareSummaryRepository { snapshot ->
@@ -101,8 +109,9 @@ class JointProductFlowTest {
                     if (result is AppResult.Success) result.data?.let { answers += it }
                 }
             }
-            val sync = AccountSyncFactory.forLocalEmulator(firebaseAuth,firestore,profiles,lifecycle,clock,http,
-                "http://127.0.0.1:8089/".toHttpUrl())
+            val sync = if (production) AccountSyncFactory(firebaseAuth,firestore,profiles,lifecycle,clock,http)
+                else AccountSyncFactory.forLocalEmulator(firebaseAuth,firestore,profiles,lifecycle,clock,http,
+                    "http://127.0.0.1:8089/".toHttpUrl())
             for (endpoint in listOf("https://127.0.0.1:8089/","http://example.com:8089/","http://127.0.0.1:8089/foreign"))
                 assertThrows(IllegalArgumentException::class.java) {
                     AccountSyncFactory.forLocalEmulator(firebaseAuth,firestore,profiles,lifecycle,clock,http,endpoint.toHttpUrl())
@@ -118,9 +127,9 @@ class JointProductFlowTest {
                 authVM = AuthViewModel(auth,profiles);store.put("auth",authVM)
                 workspace = AccountWorkspaceViewModel(auth,sessions,clock,DataConventions.zone);store.put("workspace",workspace)
                 device = DeviceViewModel(auth,DeviceRepository(auth,FirebasePrescriptionTokenProvider(firebaseAuth),
-                    DeviceHttp("http://127.0.0.1:8005",http,true)));store.put("device",device)
+                    DeviceHttp(apiBase,http,!production)));store.put("device",device)
             }
-            val result = JSONObject().put("phase",phase).put("firebaseEmulators",true).put("physicalHardware",false)
+            val result = JSONObject().put("phase",phase).put("firebaseEmulators",!production).put("apiBase",apiBase).put("physicalHardware",false)
             try {
                 ui.setContent { DispensaludTheme {
                     val session by authVM.session.collectAsStateWithLifecycle()
@@ -221,7 +230,7 @@ class JointProductFlowTest {
                     assertFalse(ready.session.isActive)
                     assertTrue(ready.session.patients.update(patient) is AppResult.Failure)
                     click("Usuario")
-                    fill("Correo electrónico",fixture.getString("emailB"));fill("Contraseña",fixture.getString("password"));click("Ingresar")
+                    fill("Correo electrónico",fixture.getString("emailB"));fill("Contraseña",fixture.optString("passwordB",fixture.getString("password")));click("Ingresar")
                     ui.waitUntil(30000) { (auth.session.value as? AuthSession.Verified)?.user?.uid == fixture.getString("uidB") &&
                         (workspace.state.value as? AccountWorkspaceState.Ready)?.session?.uid == fixture.getString("uidB") }
                     val other = (workspace.state.value as AccountWorkspaceState.Ready).session
