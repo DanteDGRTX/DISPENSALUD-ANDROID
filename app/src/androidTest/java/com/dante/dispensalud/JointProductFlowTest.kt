@@ -94,7 +94,7 @@ class JointProductFlowTest {
             val clock = Clock.systemUTC()
             val networkDown = AtomicBoolean(false)
             val aiDown = AtomicBoolean(phase == "sync")
-            val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor { chain ->
                 if (networkDown.get() || (aiDown.get() && chain.request().url.encodedPath.endsWith("/care-summary/")))
                     throw IOException("Controlled joint verification connection failure")
                 chain.proceed(chain.request())
@@ -122,6 +122,18 @@ class JointProductFlowTest {
             lateinit var authVM: AuthViewModel
             lateinit var workspace: AccountWorkspaceViewModel
             lateinit var device: DeviceViewModel
+            val photos = com.dante.dispensalud.data.photos.PrivatePhotoRepository(context,auth,firebaseAuth,http,scope,
+                com.dante.dispensalud.data.photos.PhotoHttp(apiBase,http,!production))
+            val photoModel = withContext(Dispatchers.Main) { PrivatePhotoViewModel(photos).also { store.put("photos",it) } }
+            val photoFactory=object:androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T:androidx.lifecycle.ViewModel> create(modelClass:Class<T>)=photoModel as T
+            }
+            val localPhoto=File(context.cacheDir,"production-photo-fiction.png")
+            if(phase=="photos")localPhoto.outputStream().use { stream ->
+                android.graphics.Bitmap.createBitmap(80,80,android.graphics.Bitmap.Config.ARGB_8888)
+                    .apply { eraseColor(android.graphics.Color.rgb(30,120,180)) }
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream)
+            }
             withContext(Dispatchers.Main) {
                 lifecycle.onActivityStarted(ui.activity)
                 authVM = AuthViewModel(auth,profiles);store.put("auth",authVM)
@@ -137,7 +149,11 @@ class JointProductFlowTest {
                     val state by workspace.state.collectAsStateWithLifecycle()
                     val current = session
                     if (current is AuthSession.Verified) {
-                        if (phase == "device") DeviceScreen(device)
+                        if (phase == "photos") CompositionLocalProvider(
+                            com.dante.dispensalud.ui.components.LocalPrivatePhotoModelFactory provides photoFactory
+                        ) { com.dante.dispensalud.ui.components.PrivatePhotoControls("patient:${fixture.getString("patientId")}",
+                            "Paciente ficticio",android.net.Uri.fromFile(localPhoto).toString(),allowPick=false) }
+                        else if (phase == "device") DeviceScreen(device)
                         else AccountWorkspace(current.user,state,workspace::retry,operation.loading,authVM::signOut,
                             accountContent={},syncContent={ AccountSyncPanel(workspace) })
                     } else AuthScreen(session,operation,authVM::signIn,authVM::register,authVM::resetPassword,
@@ -154,7 +170,19 @@ class JointProductFlowTest {
                 ui.waitUntil(30000) { auth.session.value is AuthSession.Verified && workspace.state.value is AccountWorkspaceState.Ready }
                 assertEquals(fixture.getString("uidA"),(auth.session.value as AuthSession.Verified).user.uid)
                 result.put("actualAuthUi",true).put("invalidPasswordVisible",true)
-                if (phase == "device") {
+                if (phase == "photos") {
+                    ui.waitUntil(30000) { !photoModel.state.value.busy && photoModel.state.value.metadata.photoId!=null }
+                    assertEquals(fixture.getString("photoId"),photoModel.state.value.metadata.photoId)
+                    assertNotNull(photos.load("patient:${fixture.getString("patientId")}",true).bytes)
+                    ui.onNodeWithText("Subir foto local / reintentar").performClick()
+                    ui.waitUntil(30000) { !photoModel.state.value.busy && photoModel.state.value.confirmedMutation!=null }
+                    ui.onNodeWithText("Foto compartida y confirmada.").assertExists()
+                    val changed=requireNotNull(photoModel.state.value.metadata.photoId)
+                    assertNotEquals(fixture.getString("photoId"),changed)
+                    assertTrue(localPhoto.exists())
+                    result.put("webPhotoReadByAndroid",true).put("nativeUiUploadConfirmed",true)
+                        .put("photoId",changed).put("localFileRetained",true)
+                } else if (phase == "device") {
                     ui.waitUntil(20000) { !device.state.value.busy && device.state.value.devices.length() == 1 }
                     click("FICTICIO · Prueba API conjunta")
                     ui.waitUntil(20000) { device.state.value.detail != null && !device.state.value.busy }
