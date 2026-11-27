@@ -2,48 +2,196 @@ package com.dante.dispensalud.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dante.dispensalud.BuildConfig
-import com.google.firebase.auth.FirebaseAuth
+import com.dante.dispensalud.data.devices.DeviceContract
+import com.dante.dispensalud.data.devices.DeviceFailure
+import com.dante.dispensalud.data.devices.DeviceGateway
+import com.dante.dispensalud.data.devices.DispenserCommand
+import com.dante.dispensalud.data.devices.DispenserCommandDraft
+import com.dante.dispensalud.data.devices.DispenserControl
+import com.dante.dispensalud.domain.auth.AuthRepository
+import com.dante.dispensalud.domain.auth.AuthSession
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.tasks.await
-import okhttp3.MediaType.Companion.toMediaType
-import com.dante.dispensalud.data.devices.DeviceRepository
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class DeviceUiState(
-    val devices: JSONArray = JSONArray(), val detail: JSONObject? = null,
-    val busy: Boolean = false, val message: String = "", val credential: String = ""
+    val devices: JSONArray = JSONArray(),
+    val detail: JSONObject? = null,
+    val busy: Boolean = false,
+    val message: String = "",
+    val credential: String = "",
+    val control: DispenserControl? = null,
+    val controlBusy: Boolean = false,
+    val controlMessage: String = "",
+    val controlError: String = "",
+    val pendingRetryCommand: DispenserCommandDraft? = null,
 )
+
+object DispenserControlTexts {
+    fun commandStatusLabel(status: String): String = when (status) {
+        "pending" -> "Orden pendiente"
+        "received" -> "Recibida por el equipo"
+        "executed" -> "Confirmada físicamente"
+        "error" -> "Orden fallida"
+        "expired" -> "Orden vencida"
+        "superseded" -> "Reemplazada"
+        else -> "Estado desconocido"
+    }
+
+    fun commandActionLabel(command: DispenserCommand): String = when (command.action) {
+        "SET_LED" -> {
+            val slotText = command.slot?.let { "casilla $it" } ?: "casilla"
+            when (command.requestedLedOn) {
+                true -> "Encender luz de $slotText"
+                false -> "Apagar luz de $slotText"
+                null -> "Control de luz en $slotText"
+            }
+        }
+        "GET_STATUS" -> "Solicitar reporte del pastillero"
+        "LED_TEST" -> "Probar las 4 luces del pastillero"
+        "TEST_MODE" -> {
+            val enabled = command.parameters.optBoolean("enabled", true)
+            if (enabled) "Activar modo de prueba" else "Desactivar modo de prueba"
+        }
+        else -> "Orden al pastillero"
+    }
+
+    fun draftActionLabel(draft: DispenserCommandDraft): String = when (draft.action) {
+        "SET_LED" -> {
+            val slotText = draft.slot?.let { "casilla $it" } ?: "casilla"
+            if (draft.on == true) "Encender luz de $slotText" else "Apagar luz de $slotText"
+        }
+        "GET_STATUS" -> "Solicitar reporte del pastillero"
+        "LED_TEST" -> "Probar las 4 luces del pastillero"
+        "TEST_MODE" -> if (draft.enabled == true) "Activar modo de prueba" else "Desactivar modo de prueba"
+        else -> "Orden al pastillero"
+    }
+
+    fun resultCodeDescription(code: String?, fallbackMessage: String? = null): String = when (code) {
+        null, "" -> fallbackMessage?.takeIf { it.isNotBlank() }.orEmpty()
+        "OK" -> "Confirmada físicamente por el pastillero."
+        "REMINDER_ACTIVE" -> "Hay un recordatorio de toma activo en esa casilla. Atiende primero el recordatorio."
+        "TEST_MODE_ACTIVE" -> "El modo de prueba está activo y bloquea el control individual de casillas."
+        "EXPIRED" -> "La orden venció antes de que el pastillero pudiera confirmarla."
+        "STALE_SEQUENCE" -> "El pastillero ignoró la orden porque ya procesó una orden más reciente."
+        "STORAGE_ERROR" -> "El pastillero reportó un problema en su memoria interna."
+        "INVALID_COMMAND" -> "El pastillero rechazó la orden por parámetros no válidos."
+        "CLOCK_UNTRUSTED" -> "El reloj del pastillero aún no está sincronizado para validar la orden."
+        "NO_CONFIRMATION" -> "El pastillero recibió la orden pero no confirmó su ejecución a tiempo."
+        "NEWER_COMMAND" -> "Otra orden más reciente reemplazó esta solicitud."
+        "CONNECTION_RESET" -> "El pastillero se reinició antes de confirmar la orden."
+        "ACCESS_REVOKED" -> "La clave del pastillero fue renovada o revocada antes de completar la orden."
+        else -> fallbackMessage?.takeIf { it.isNotBlank() } ?: "El pastillero reportó un aviso al procesar la orden."
+    }
+
+    fun commandFeedbackMessage(command: DispenserCommand, duplicate: Boolean): String = when (command.status) {
+        "pending" -> if (duplicate) {
+            "Orden ya registrada (sin duplicar): esperando confirmación física del pastillero."
+        } else {
+            "Orden registrada (pendiente): esperando confirmación física del pastillero."
+        }
+        "received" -> "Orden recibida por el pastillero: esperando confirmación física."
+        "executed" -> "Orden confirmada físicamente por el pastillero."
+        "error" -> {
+            val detail = resultCodeDescription(command.resultCode, command.resultMessage)
+            if (detail.isNotBlank()) "Orden fallida: $detail" else "Orden fallida: el pastillero no pudo aplicarla."
+        }
+        "expired" -> {
+            val detail = resultCodeDescription(command.resultCode, command.resultMessage)
+            if (detail.isNotBlank()) "Orden vencida: $detail" else "Orden vencida sin confirmación física del pastillero."
+        }
+        "superseded" -> "Orden reemplazada por una solicitud más reciente."
+        else -> "Orden procesada."
+    }
+
+    fun ledOriginLabel(origin: String?): String = when (origin) {
+        "IDLE" -> "En reposo"
+        "REMINDER" -> "Recordatorio de dosis"
+        "REMOTE" -> "Control desde la app"
+        "TEST" -> "Prueba de luces"
+        "BUTTON_TEST" -> "Prueba con botón físico"
+        "SAFETY" -> "Apagado automático de seguridad"
+        else -> "Sin reporte"
+    }
+
+    fun telemetryErrorLabel(error: String?): String? = when (error) {
+        null, "" -> null
+        "HARDWARE_LOG_FULL" -> "La cola de eventos del pastillero se llenó temporalmente; algunos eventos antiguos pudieron omitirse."
+        "HARDWARE_STORAGE_ERROR" -> "El pastillero informó una incidencia en su almacenamiento interno."
+        else -> "El pastillero informó una incidencia de diagnóstico."
+    }
+
+    fun hardwareEventTitle(kind: String, slot: Int, value: Boolean): String {
+        val target = if (slot in 1..4) "Casilla $slot" else "Equipo general"
+        val action = when (kind) {
+            "BUTTON_PRESSED" -> if (value) "Botón físico presionado" else "Botón físico liberado"
+            "SENSOR_CHANGED" -> if (value) "Acceso detectado en sensor" else "Sensor cerrado / en reposo"
+            "LED_CHANGED" -> if (value) "Luz LED encendida" else "Luz LED apagada"
+            "MODE_CHANGED" -> if (value) "Modo de prueba activado" else "Modo de prueba finalizado"
+            "HARDWARE_ERROR" -> "Aviso interno del hardware"
+            else -> "Actividad del pastillero"
+        }
+        return "$target · $action"
+    }
+
+    fun hardwareEventSourceLabel(source: String): String = when (source.uppercase()) {
+        "BUTTON" -> "Botón físico"
+        "SENSOR" -> "Sensor de casilla"
+        "REMOTE" -> "Orden desde la app"
+        "REMINDER" -> "Recordatorio programado"
+        "TEST" -> "Modo de prueba"
+        "BUTTON_TEST" -> "Prueba con botón físico"
+        "SAFETY" -> "Apagado de seguridad"
+        "SYSTEM", "BOOT", "FIRMWARE" -> "Sistema del pastillero"
+        else -> "Pastillero"
+    }
+}
 
 @HiltViewModel
 class DeviceViewModel @Inject constructor(
-    private val auth: com.dante.dispensalud.domain.auth.AuthRepository,
-    private val repository: com.dante.dispensalud.data.devices.DeviceGateway
+    private val auth: AuthRepository,
+    private val repository: DeviceGateway,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(DeviceUiState())
     val state = mutable.asStateFlow()
-    private var uid = (auth.session.value as? com.dante.dispensalud.domain.auth.AuthSession.Verified)?.user?.uid
+    private var uid = (auth.session.value as? AuthSession.Verified)?.user?.uid
     private var activeJob: Job? = null
+    private var controlJob: Job? = null
+    private var pollJob: Job? = null
+    private var controlPollingActive: Boolean = false
+
     init {
         viewModelScope.launch {
             auth.session.collect {
-                val current = (it as? com.dante.dispensalud.domain.auth.AuthSession.Verified)?.user?.uid
-                if(current != uid) {
+                val current = (it as? AuthSession.Verified)?.user?.uid
+                if (current != uid) {
                     activeJob?.cancel()
+                    controlJob?.cancel()
+                    pollJob?.cancel()
                     uid = current
                     mutable.value = DeviceUiState()
-                    if(current != null) refresh()
+                    if (current != null) {
+                        refresh()
+                        if (controlPollingActive) startPollLoop()
+                    }
                 }
             }
         }
         refresh()
     }
+
+    private fun currentDeviceId(): String? =
+        mutable.value.detail?.optString("id")?.takeIf { it.matches(Regex("[a-f0-9]{24}")) }
+            ?: mutable.value.control?.deviceId
 
     private suspend fun request(path: String = "", method: String = "GET", body: JSONObject? = null): JSONObject =
         repository.request(path, method, body)
@@ -53,63 +201,394 @@ class DeviceViewModel @Inject constructor(
         val expected = uid
         activeJob = viewModelScope.launch {
             mutable.update { it.copy(busy = true, message = "") }
-            try { block() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                if (uid == expected) mutable.update { it.copy(message = (error as? com.dante.dispensalud.data.devices.DeviceFailure)?.message ?: "No se pudo completar la operación. Reintenta.") }
-            } finally { if (uid == expected) mutable.update { it.copy(busy = false) } }
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (uid == expected) {
+                    mutable.update {
+                        it.copy(
+                            message = (error as? DeviceFailure)?.message
+                                ?: "No se pudo completar la operación. Reintenta.",
+                        )
+                    }
+                }
+            } finally {
+                if (uid == expected) mutable.update { it.copy(busy = false) }
+            }
         }
     }
-    private suspend fun list() { val result=com.dante.dispensalud.data.devices.DeviceContract.list(request()); mutable.update { it.copy(devices=result) } }
+
+    private suspend fun list() {
+        val result = DeviceContract.list(request())
+        mutable.update { it.copy(devices = result) }
+    }
+
     private suspend fun detail(id: String) {
         require(id.matches(Regex("[a-f0-9]{24}")))
-        val result=com.dante.dispensalud.data.devices.DeviceContract.detail(request("$id/"))
-        mutable.update { it.copy(detail=result) }
+        val previousId = currentDeviceId()
+        if (previousId != null && previousId != id) {
+            controlJob?.cancel()
+            mutable.update {
+                it.copy(
+                    control = null,
+                    controlBusy = false,
+                    controlMessage = "",
+                    controlError = "",
+                    pendingRetryCommand = null,
+                )
+            }
+        }
+        val expected = uid
+        val result = DeviceContract.detail(request("$id/"))
+        mutable.update { it.copy(detail = result) }
+        fetchControlSnapshot(id, expected)
     }
-    fun clearCredential() { mutable.update { it.copy(credential="") } }
-    fun refresh() = operation { list(); mutable.value.detail?.optString("id")?.let { detail(it) } }
-    fun select(id: String) = operation { mutable.update { it.copy(credential="") }; detail(id) }
+
+    private suspend fun fetchControlSnapshot(id: String, expectedUid: String?, preserveCommand: DispenserCommand? = null) {
+        try {
+            val raw = request("$id/control/")
+            val parsed = DeviceContract.control(raw)
+            val merged = if (preserveCommand != null) parsed.withUpdatedCommand(preserveCommand) else parsed
+            if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
+                mutable.update { it.copy(control = merged, controlError = "") }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
+                val msg = (error as? DeviceFailure)?.message
+                    ?: "No se pudo consultar el control del dispensador. Reintenta."
+                mutable.update { it.copy(controlError = msg) }
+            }
+        }
+    }
+
+    fun clearCredential() {
+        mutable.update { it.copy(credential = "") }
+    }
+
+    fun refresh() = operation {
+        list()
+        currentDeviceId()?.let { id ->
+            if (mutable.value.detail != null) detail(id)
+            else fetchControlSnapshot(id, uid)
+        }
+    }
+
+    fun select(id: String) = operation {
+        if (currentDeviceId() != id) {
+            controlJob?.cancel()
+            mutable.update {
+                it.copy(
+                    credential = "",
+                    control = null,
+                    controlBusy = false,
+                    controlMessage = "",
+                    controlError = "",
+                    pendingRetryCommand = null,
+                )
+            }
+        } else {
+            mutable.update { it.copy(credential = "") }
+        }
+        detail(id)
+    }
+
+    fun refreshControl(deviceId: String? = currentDeviceId()) {
+        val id = deviceId?.takeIf { it.matches(Regex("[a-f0-9]{24}")) } ?: return
+        if (mutable.value.controlBusy || controlJob?.isActive == true) return
+        val expected = uid
+        val previousId = currentDeviceId()
+        if (previousId != null && previousId != id) {
+            mutable.update {
+                it.copy(
+                    control = null,
+                    controlMessage = "",
+                    controlError = "",
+                    pendingRetryCommand = null,
+                )
+            }
+        }
+        controlJob = viewModelScope.launch {
+            mutable.update { it.copy(controlBusy = true, controlError = "") }
+            try {
+                val raw = request("$id/control/")
+                val parsed = DeviceContract.control(raw)
+                if (uid == expected) {
+                    mutable.update { it.copy(control = parsed, controlError = "") }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (uid == expected) {
+                    val msg = (error as? DeviceFailure)?.message
+                        ?: "No se pudo consultar el control del dispensador. Reintenta."
+                    mutable.update { it.copy(controlError = msg) }
+                }
+            } finally {
+                if (uid == expected) mutable.update { it.copy(controlBusy = false) }
+            }
+        }
+    }
+
+    fun setControlPolling(active: Boolean) {
+        if (controlPollingActive == active) return
+        controlPollingActive = active
+        if (active) {
+            startPollLoop()
+        } else {
+            pollJob?.cancel()
+            pollJob = null
+        }
+    }
+
+    private fun startPollLoop() {
+        pollJob?.cancel()
+        if (!controlPollingActive) return
+        val expected = uid ?: return
+        pollJob = viewModelScope.launch {
+            while (isActive && controlPollingActive && uid == expected) {
+                val delayMs = (mutable.value.control?.pollAfterMs ?: 5_000L).coerceIn(1_000L, 60_000L)
+                delay(delayMs)
+                if (!controlPollingActive || uid != expected) break
+                val id = currentDeviceId()
+                if (id != null && !mutable.value.busy && !mutable.value.controlBusy && controlJob?.isActive != true) {
+                    fetchControlSnapshot(id, expected)
+                }
+            }
+        }
+    }
+
+    fun setLed(slot: Int, on: Boolean, durationMs: Int = 30_000) {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "SET_LED", slot = slot)) return
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "SET_LED",
+            slot = slot,
+            on = on,
+            durationMs = durationMs.coerceIn(1_000, 30_000),
+        )
+        submitCommand(draft)
+    }
+
+    fun requestStatus() {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "GET_STATUS", slot = null)) return
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "GET_STATUS",
+        )
+        submitCommand(draft)
+    }
+
+    fun runLedTest(durationMs: Int = 5_000) {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "LED_TEST", slot = null)) return
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "LED_TEST",
+            durationMs = durationMs.coerceIn(1_000, 10_000),
+        )
+        submitCommand(draft)
+    }
+
+    fun setTestMode(enabled: Boolean, durationMs: Int = 60_000) {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "TEST_MODE", slot = null)) return
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "TEST_MODE",
+            enabled = enabled,
+            durationMs = durationMs.coerceIn(1_000, 120_000),
+        )
+        submitCommand(draft)
+    }
+
+    fun retryLastCommand() {
+        val draft = mutable.value.pendingRetryCommand ?: return
+        val currentId = currentDeviceId()
+        if (currentId != null && draft.deviceId != currentId) {
+            mutable.update { it.copy(pendingRetryCommand = null) }
+            return
+        }
+        if (!validatePreconditions(action = draft.action, slot = draft.slot)) return
+        submitCommand(draft)
+    }
+
+    fun dismissRetryCommand() {
+        mutable.update { it.copy(pendingRetryCommand = null, controlError = "") }
+    }
+
+    private fun validatePreconditions(action: String, slot: Int?): Boolean {
+        val ctrl = mutable.value.control ?: return true
+        if (!ctrl.canControlRole) {
+            mutable.update {
+                it.copy(
+                    controlError = "Modo de solo consulta: tu cuenta no tiene permiso para enviar órdenes al pastillero.",
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        if (!ctrl.isProtocol2) {
+            mutable.update {
+                it.copy(
+                    controlError = "Actualización de firmware pendiente: el pastillero debe actualizarse al protocolo 2.",
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        if (!ctrl.supports(action)) {
+            mutable.update {
+                it.copy(
+                    controlError = "Esta función no está disponible en la versión actual del pastillero.",
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        if (action == "SET_LED" && slot != null) {
+            if (ctrl.isTestModeActive) {
+                mutable.update {
+                    it.copy(
+                        controlError = "El modo de prueba está activo. Desactívalo antes de controlar una casilla individual.",
+                        controlMessage = "",
+                    )
+                }
+                return false
+            }
+            if (ctrl.isSlotReminderActive(slot)) {
+                mutable.update {
+                    it.copy(
+                        controlError = "Hay un recordatorio de toma activo en la casilla $slot. Atiende primero el recordatorio.",
+                        controlMessage = "",
+                    )
+                }
+                return false
+            }
+        }
+        if ((action == "LED_TEST" || action == "TEST_MODE") && ctrl.hasAnyActiveReminder) {
+            mutable.update {
+                it.copy(
+                    controlError = "Hay un recordatorio de toma activo en el pastillero. Atiéndelo antes de iniciar el modo de prueba.",
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        return true
+    }
+
+    private fun submitCommand(draft: DispenserCommandDraft) {
+        if (mutable.value.busy || mutable.value.controlBusy || controlJob?.isActive == true) return
+        val expected = uid
+        controlJob = viewModelScope.launch {
+            mutable.update { it.copy(controlBusy = true, controlMessage = "", controlError = "") }
+            try {
+                val raw = request("${draft.deviceId}/commands/", "POST", draft.toJson())
+                val (command, duplicate) = DeviceContract.commandResponse(raw)
+                if (uid == expected && (currentDeviceId() == null || currentDeviceId() == draft.deviceId)) {
+                    val feedback = DispenserControlTexts.commandFeedbackMessage(command, duplicate)
+                    val isFailureState = command.status in setOf("error", "expired")
+                    mutable.update {
+                        it.copy(
+                            control = it.control?.withUpdatedCommand(command),
+                            pendingRetryCommand = null,
+                            controlMessage = if (isFailureState) "" else feedback,
+                            controlError = if (isFailureState) feedback else "",
+                        )
+                    }
+                    fetchControlSnapshot(draft.deviceId, expected, preserveCommand = command)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (uid == expected && (currentDeviceId() == null || currentDeviceId() == draft.deviceId)) {
+                    val failure = error as? DeviceFailure
+                    val retryable = failure == null || failure.status == 0 ||
+                        failure.status == 408 || failure.status == 429 || failure.status >= 500
+                    val msg = failure?.message ?: "No se pudo enviar la orden al pastillero. Reintenta."
+                    mutable.update {
+                        it.copy(
+                            controlError = msg,
+                            controlMessage = "",
+                            pendingRetryCommand = if (retryable) draft else null,
+                        )
+                    }
+                }
+            } finally {
+                if (uid == expected) mutable.update { it.copy(controlBusy = false) }
+            }
+        }
+    }
+
     fun create(name: String) = operation {
-        val result=request(method="POST",body=JSONObject().put("name",name))
-        mutable.update { it.copy(credential="ID: "+result.getString("id")+"\nClave: "+result.getString("secret")) }
+        val result = request(method = "POST", body = JSONObject().put("name", name))
+        mutable.update { it.copy(credential = "ID: " + result.getString("id") + "\nClave: " + result.getString("secret")) }
         // The creation is committed remotely: preserve its one-time secret even if the following GET fails.
-        detail(result.getString("id"));list()
+        detail(result.getString("id")); list()
     }
+
     fun accept(token: String) = operation {
-        val result=request("accept/","POST",JSONObject().put("invitation",token.trim()))
-        detail(result.getString("id"));list()
+        val result = request("accept/", "POST", JSONObject().put("invitation", token.trim()))
+        detail(result.getString("id")); list()
     }
+
     fun saveSlots(slots: JSONArray) = operation {
-        val current=mutable.value.detail ?: return@operation
-        val result=com.dante.dispensalud.data.devices.DeviceContract.detail(request(current.getString("id")+"/","PUT",
-            JSONObject().put("revision",current.getLong("revision")).put("slots",slots)))
-        mutable.update { it.copy(detail=result,message="Casillas guardadas. El equipo recibirá los cambios al sincronizar.") }
+        val current = mutable.value.detail ?: return@operation
+        val result = DeviceContract.detail(
+            request(
+                current.getString("id") + "/",
+                "PUT",
+                JSONObject().put("revision", current.getLong("revision")).put("slots", slots),
+            ),
+        )
+        mutable.update { it.copy(detail = result, message = "Casillas guardadas. El equipo recibirá los cambios al sincronizar.") }
         list()
     }
+
     fun saveSchedule(treatment: JSONObject, hours: String, active: Boolean) = operation {
-        val current=mutable.value.detail ?: return@operation
-        val body=JSONObject().put("treatmentId",treatment.getString("id"))
-            .put("revision",treatment.getLong("revision"))
-            .put("horarios",JSONArray(hours.split(',').map { it.trim() }))
-            .put("fechaInicio",treatment.getLong("fechaInicio"))
-            .put("fechaFin",treatment.opt("fechaFin") ?: JSONObject.NULL).put("activo",active)
-        val result=com.dante.dispensalud.data.devices.DeviceContract.detail(request(current.getString("id")+"/schedule/","POST",body))
-        mutable.update { it.copy(detail=result,message="Horarios guardados en Firebase.") }
+        val current = mutable.value.detail ?: return@operation
+        val body = JSONObject().put("treatmentId", treatment.getString("id"))
+            .put("revision", treatment.getLong("revision"))
+            .put("horarios", JSONArray(hours.split(',').map { it.trim() }))
+            .put("fechaInicio", treatment.getLong("fechaInicio"))
+            .put("fechaFin", treatment.opt("fechaFin") ?: JSONObject.NULL).put("activo", active)
+        val result = DeviceContract.detail(request(current.getString("id") + "/schedule/", "POST", body))
+        mutable.update { it.copy(detail = result, message = "Horarios guardados en Firebase.") }
     }
+
     fun invite(role: String) = operation {
-        val id=mutable.value.detail?.getString("id") ?: return@operation
-        val result=request("$id/invitations/","POST",JSONObject().put("role",role))
-        mutable.update { it.copy(message="Invitación privada, válida una hora y un solo uso:\n"+result.getString("invitation")) }
+        val id = mutable.value.detail?.getString("id") ?: return@operation
+        val result = request("$id/invitations/", "POST", JSONObject().put("role", role))
+        mutable.update { it.copy(message = "Invitación privada, válida una hora y un solo uso:\n" + result.getString("invitation")) }
     }
+
     fun rotate() = operation {
-        val id=mutable.value.detail?.getString("id") ?: return@operation
-        val result=request("$id/credential/","POST")
-        mutable.update { it.copy(credential="ID: $id\nNueva clave: "+result.getString("secret"),
-            message="La clave anterior quedó revocada. Configura la nueva en el equipo.") }
+        val id = mutable.value.detail?.getString("id") ?: return@operation
+        val result = request("$id/credential/", "POST")
+        mutable.update {
+            it.copy(
+                credential = "ID: $id\nNueva clave: " + result.getString("secret"),
+                message = "La clave anterior quedó revocada. Configura la nueva en el equipo.",
+            )
+        }
     }
+
     fun removeMember(member: String) = operation {
-        val id=mutable.value.detail?.getString("id") ?: return@operation
-        request("$id/remove-member/","POST",JSONObject().put("memberUid",member))
+        val id = mutable.value.detail?.getString("id") ?: return@operation
+        request("$id/remove-member/", "POST", JSONObject().put("memberUid", member))
         detail(id)
+    }
+
+    override fun onCleared() {
+        activeJob?.cancel()
+        controlJob?.cancel()
+        pollJob?.cancel()
+        super.onCleared()
     }
 }

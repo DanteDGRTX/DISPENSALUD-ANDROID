@@ -1,5 +1,7 @@
 package com.dante.dispensalud.domain.auth
 
+import androidx.compose.runtime.compositionLocalOf
+
 /** Preferencia de presentación, sin efecto sobre permisos ni propiedad de los datos. */
 enum class PresentationProfile(val label: String) {
     USUARIO("Usuario"), CUIDADOR("Cuidador");
@@ -12,6 +14,8 @@ enum class PresentationProfile(val label: String) {
         }
     }
 }
+
+val LocalPresentationProfile = compositionLocalOf { PresentationProfile.CUIDADOR }
 
 interface ProfilePreferences {
     fun read(uid: String): PresentationProfile?

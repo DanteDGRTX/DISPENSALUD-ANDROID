@@ -47,6 +47,35 @@ class DeviceHttpTest {
     @Test fun clientRejectsForeignOriginsAndPaths(){
         assertThrows(IllegalArgumentException::class.java){DeviceHttp("https://example.com",OkHttpClient())}
         assertThrows(IllegalArgumentException::class.java){http.request("../photos/","private-test-token")}
+        assertThrows(IllegalArgumentException::class.java){http.request("${"a".repeat(24)}/unknown/","private-test-token")}
         assertEquals(0,server.requestCount)
+    }
+    @Test fun allowsControlAndCommandsPathsWithBearerHeader() {
+        val deviceId = "a".repeat(24)
+        server.enqueue(MockResponse().setBody("{\"schema\":2}"))
+        server.enqueue(MockResponse().setBody("{\"duplicate\":false}"))
+        http.request("$deviceId/control/", "private-test-token", "GET")
+        val cmdBody = JSONObject()
+            .put("requestId", "b".repeat(32))
+            .put("action", "SET_LED")
+            .put("slot", 2)
+            .put("parameters", JSONObject().put("on", true).put("durationMs", 30000))
+            .put("expiresInMs", 45000)
+        http.request("$deviceId/commands/", "private-test-token", "POST", cmdBody)
+
+        val getReq = server.takeRequest()
+        assertEquals("/api/devices/v1/$deviceId/control/", getReq.path)
+        assertEquals("GET", getReq.method)
+        assertEquals("Bearer private-test-token", getReq.getHeader("Authorization"))
+
+        val postReq = server.takeRequest()
+        assertEquals("/api/devices/v1/$deviceId/commands/", postReq.path)
+        assertEquals("POST", postReq.method)
+        assertEquals("Bearer private-test-token", postReq.getHeader("Authorization"))
+        val sentJson = JSONObject(postReq.body.readUtf8())
+        assertEquals("b".repeat(32), sentJson.getString("requestId"))
+        assertEquals("SET_LED", sentJson.getString("action"))
+        assertEquals(2, sentJson.getInt("slot"))
+        assertTrue(sentJson.getJSONObject("parameters").getBoolean("on"))
     }
 }

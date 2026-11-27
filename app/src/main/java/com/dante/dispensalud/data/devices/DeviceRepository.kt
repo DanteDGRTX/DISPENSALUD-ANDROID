@@ -33,7 +33,7 @@ class DeviceHttp(baseUrl: String, http: OkHttpClient, allowLocal: Boolean = fals
             (allowLocal && base.matches(Regex("http://(?:127\\.0\\.0\\.1|10\\.0\\.2\\.2|localhost):[0-9]+"))))
     }
     fun request(path: String, token: String, method: String = "GET", body: JSONObject? = null): JSONObject {
-        require(path.matches(Regex("(?:[a-f0-9]{24}/(?:schedule/|credential/|invitations/|remove-member/)?)?|accept/")))
+        require(path.matches(Regex("(?:[a-f0-9]{24}/(?:schedule/|credential/|invitations/|remove-member/|control/|commands/)?)?|accept/")))
         require(method in setOf("GET", "POST", "PUT"))
         val builder = Request.Builder().url("$base/api/devices/v1/$path")
             .header("Authorization", "Bearer $token").header("Cache-Control", "no-store")
@@ -42,7 +42,7 @@ class DeviceHttp(baseUrl: String, http: OkHttpClient, allowLocal: Boolean = fals
         return parse(client.newCall(builder.build()).execute())
     }
     suspend fun requestCancellable(path: String, token: String, method: String, body: JSONObject?): JSONObject {
-        require(path.matches(Regex("(?:[a-f0-9]{24}/(?:schedule/|credential/|invitations/|remove-member/)?)?|accept/")))
+        require(path.matches(Regex("(?:[a-f0-9]{24}/(?:schedule/|credential/|invitations/|remove-member/|control/|commands/)?)?|accept/")))
         require(method in setOf("GET","POST","PUT"))
         val request = Request.Builder().url("$base/api/devices/v1/$path")
             .header("Authorization","Bearer $token").header("Cache-Control","no-store")

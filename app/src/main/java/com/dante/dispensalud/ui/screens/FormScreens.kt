@@ -337,6 +337,14 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
         FormField(medicine, { medicine = it; error = null }, "Medicamento *", !busy && !extracting)
         FormField(dose, { dose = it; error = null }, "Dosis indicada *", !busy && !extracting, hint = "Transcribe la indicación de la receta")
         FormField(times, { times = it; error = null }, "Horarios *", !busy && !extracting, hint = "Formato de 24 horas: 08:00, 20:00. Sin repetir.")
+        if (original != null && original.compartimento !in 1..4) {
+            InfoBanner(
+                text = "Este tratamiento conservaba el compartimento histórico ${original.compartimento} (numeración antigua de 28). El pastillero físico tiene 4 casillas: indica un número del 1 al 4 para guardar.",
+                icon = Icons.Outlined.WarningAmber,
+                color = DispensaludColors.Warning,
+                title = "Reasignación de casilla física requerida",
+            )
+        }
         FormField(compartment, { compartment = it; error = null }, "Casilla física *", !busy && !extracting, KeyboardType.Number, "Casilla del 1 al 4")
         FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy && !extracting, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
         FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy && !extracting, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)

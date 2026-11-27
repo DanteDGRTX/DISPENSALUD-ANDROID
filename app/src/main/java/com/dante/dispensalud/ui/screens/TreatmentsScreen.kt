@@ -71,9 +71,21 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
                     Text(treatment.medicamento, style = MaterialTheme.typography.titleLarge)
                     Text(treatment.dosis, color = DispensaludColors.TextSecondary)
                     Spacer(Modifier.height(12.dp))
-                    StatusBadge(if (treatment.activo) "Activo" else "Inactivo", if (treatment.activo) DispensaludColors.Success else DispensaludColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusBadge(if (treatment.activo) "Activo" else "Inactivo", if (treatment.activo) DispensaludColors.Success else DispensaludColors.TextSecondary)
+                        if (treatment.compartimento !in 1..4) {
+                            StatusBadge("Reasignar a casilla 1 a 4", DispensaludColors.Warning, Icons.Outlined.WarningAmber)
+                        }
+                    }
                     Text("Horarios: ${treatment.horarios.sorted().joinToString { Formats.time(it) }}", modifier = Modifier.padding(top = 12.dp))
-                    Text(if (treatment.compartimento in 1..4) "Casilla ${treatment.compartimento} de 4" else "Compartimento anterior ${treatment.compartimento}: requiere reasignación a casilla 1 a 4")
+                    Text(
+                        if (treatment.compartimento in 1..4) {
+                            "Casilla ${treatment.compartimento} de 4"
+                        } else {
+                            "Compartimento anterior ${treatment.compartimento}: requiere reasignación a casilla 1 a 4"
+                        },
+                        color = if (treatment.compartimento in 1..4) DispensaludColors.TextPrimary else DispensaludColors.Warning,
+                    )
                     Text("Desde ${Formats.date(treatment.fechaInicio)}")
                     Text(treatment.fechaFin?.let { "Hasta ${Formats.date(it)}" } ?: "Sin fecha final", color = DispensaludColors.TextSecondary)
                     SecondaryButton("Editar tratamiento", { onEdit(treatment.id) }, Modifier.fillMaxWidth().padding(top = 12.dp), Icons.Outlined.Edit)

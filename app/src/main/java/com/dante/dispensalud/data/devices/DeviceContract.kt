@@ -1,37 +1,465 @@
 package com.dante.dispensalud.data.devices
 
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DispenserConnection(
+    val status: String,
+    val lastCommunicationAt: Long?,
+    val lastReportAt: Long?,
+    val staleAfterMs: Long,
+) {
+    fun isStale(serverNow: Long): Boolean =
+        lastCommunicationAt != null && (serverNow - lastCommunicationAt) > staleAfterMs
+
+    fun effectiveStatus(serverNow: Long): String = when {
+        status == "online" && !isStale(serverNow) -> "online"
+        status == "unknown" && lastCommunicationAt == null -> "unknown"
+        else -> "offline"
+    }
+}
+
+data class DispenserReported(
+    val leds: List<Boolean>,
+    val sensors: List<Boolean?>,
+    val buttons: List<Boolean?>,
+    val reminderActive: List<Boolean>,
+    val ledOrigins: List<String>,
+    val testModeUntil: Long?,
+    val telemetryError: String?,
+    val bootId: String,
+    val sessionId: String,
+    val reportSequence: Long,
+    val uptimeMs: Long,
+    val receivedAt: Long,
+) {
+    fun isTestModeActive(serverNow: Long): Boolean = testModeUntil != null && testModeUntil > serverNow
+}
+
+data class DispenserDesiredSlot(
+    val slot: Int,
+    val on: Boolean,
+    val commandId: String,
+    val sequence: Long,
+    val requestedAt: Long,
+    val expiresAt: Long,
+) {
+    fun isExpired(serverNow: Long): Boolean = serverNow >= expiresAt
+}
+
+data class DispenserCommand(
+    val id: String,
+    val requestId: String,
+    val sequence: Long,
+    val action: String,
+    val slot: Int?,
+    val parameters: JSONObject,
+    val status: String,
+    val createdAt: Long,
+    val expiresAt: Long,
+    val acknowledgedAt: Long?,
+    val completedAt: Long?,
+    val deviceObservedAt: Long?,
+    val resultCode: String?,
+    val resultMessage: String?,
+) {
+    val requestedLedOn: Boolean?
+        get() = if (action == "SET_LED" && parameters.has("on") && !parameters.isNull("on")) parameters.getBoolean("on") else null
+}
+
+data class DispenserHardwareEvent(
+    val id: String,
+    val bootId: String,
+    val sequence: Long,
+    val kind: String,
+    val slot: Int,
+    val value: Boolean,
+    val source: String,
+    val observedAt: Long?,
+    val uptimeMs: Long,
+    val receivedAt: Long,
+)
+
+data class DispenserControl(
+    val schema: Int,
+    val serverNow: Long,
+    val deviceId: String,
+    val name: String,
+    val role: String,
+    val connection: DispenserConnection,
+    val protocol: Int?,
+    val firmware: String?,
+    val capabilities: Set<String>,
+    val reported: DispenserReported?,
+    val desired: Map<Int, DispenserDesiredSlot>,
+    val commands: List<DispenserCommand>,
+    val hardwareEvents: List<DispenserHardwareEvent>,
+    val pollAfterMs: Long,
+) {
+    val canControlRole: Boolean get() = role in setOf("owner", "caregiver")
+    val isProtocol2: Boolean get() = protocol == 2
+    val effectiveConnectionStatus: String get() = connection.effectiveStatus(serverNow)
+    val isOnline: Boolean get() = effectiveConnectionStatus == "online"
+    val isTestModeActive: Boolean get() = reported?.isTestModeActive(serverNow) == true
+    val hasAnyActiveReminder: Boolean get() = reported?.reminderActive?.any { it } == true
+
+    fun supports(capability: String): Boolean = isProtocol2 && capability in capabilities
+    fun isSlotReminderActive(slot: Int): Boolean = reported?.reminderActive?.getOrNull(slot - 1) == true
+
+    fun canSetLed(slot: Int): Boolean =
+        slot in 1..4 && canControlRole && supports("SET_LED") && !isTestModeActive && !isSlotReminderActive(slot)
+
+    fun canRunLedTest(): Boolean =
+        canControlRole && supports("LED_TEST") && !hasAnyActiveReminder
+
+    fun canToggleTestMode(): Boolean =
+        canControlRole && supports("TEST_MODE") && !hasAnyActiveReminder
+
+    fun canRequestStatus(): Boolean =
+        canControlRole && supports("GET_STATUS")
+
+    fun latestCommandForSlot(slot: Int): DispenserCommand? =
+        commands.firstOrNull { it.slot == slot && it.action == "SET_LED" }
+
+    fun withUpdatedCommand(command: DispenserCommand): DispenserControl {
+        val updatedCommands = (listOf(command) + commands.filterNot { it.id == command.id || it.requestId == command.requestId })
+            .take(16)
+        val updatedDesired = if (command.action == "SET_LED" && command.slot != null && command.requestedLedOn != null &&
+            command.status in setOf("pending", "received", "executed")
+        ) {
+            desired + (command.slot to DispenserDesiredSlot(
+                slot = command.slot,
+                on = command.requestedLedOn!!,
+                commandId = command.id,
+                sequence = command.sequence,
+                requestedAt = command.createdAt,
+                expiresAt = command.expiresAt,
+            ))
+        } else {
+            desired
+        }
+        return copy(commands = updatedCommands, desired = updatedDesired)
+    }
+}
+
+data class DispenserCommandDraft(
+    val deviceId: String,
+    val requestId: String = newRequestId(),
+    val action: String,
+    val slot: Int? = null,
+    val on: Boolean? = null,
+    val enabled: Boolean? = null,
+    val durationMs: Int? = null,
+    val expiresInMs: Int = 45_000,
+) {
+    init {
+        require(deviceId.matches(Regex("[a-f0-9]{24}"))) { "Identificador de pastillero inválido" }
+        require(requestId.matches(Regex("[a-f0-9]{32}"))) { "Identificador de solicitud inválido" }
+        require(action in setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE")) { "Acción no soportada" }
+        require(expiresInMs in 5_000..60_000) { "Tiempo de expiración fuera de rango" }
+        when (action) {
+            "SET_LED" -> {
+                require(slot in 1..4) { "La casilla física debe estar entre 1 y 4" }
+                require(on != null) { "Indica si la luz debe encenderse o apagarse" }
+                require((durationMs ?: 30_000) in 1_000..30_000) { "Duración de luz fuera de rango" }
+            }
+            "GET_STATUS" -> require(slot == null) { "La consulta de estado no lleva casilla" }
+            "LED_TEST" -> {
+                require(slot == null) { "La prueba general de luces no lleva casilla" }
+                require((durationMs ?: 5_000) in 1_000..10_000) { "Duración de prueba fuera de rango" }
+            }
+            "TEST_MODE" -> {
+                require(slot == null) { "El modo de prueba no lleva casilla" }
+                require(enabled != null) { "Indica si el modo de prueba se activa o desactiva" }
+                require((durationMs ?: 60_000) in 1_000..120_000) { "Duración de modo de prueba fuera de rango" }
+            }
+        }
+    }
+
+    fun toJson(): JSONObject {
+        val parameters = when (action) {
+            "SET_LED" -> JSONObject()
+                .put("on", requireNotNull(on))
+                .put("durationMs", durationMs ?: 30_000)
+            "GET_STATUS" -> JSONObject()
+            "LED_TEST" -> JSONObject()
+                .put("durationMs", durationMs ?: 5_000)
+            "TEST_MODE" -> JSONObject()
+                .put("enabled", requireNotNull(enabled))
+                .put("durationMs", durationMs ?: 60_000)
+            else -> JSONObject()
+        }
+        return JSONObject()
+            .put("requestId", requestId)
+            .put("action", action)
+            .put("slot", slot ?: JSONObject.NULL)
+            .put("parameters", parameters)
+            .put("expiresInMs", expiresInMs)
+    }
+
+    companion object {
+        fun newRequestId(): String = UUID.randomUUID().toString().replace("-", "").lowercase()
+    }
+}
+
 /** Validate before exposing JSON to the screen; incomplete upstream data stays an operation error. */
 object DeviceContract {
-    private fun JSONArray.objects()=(0 until length()).map { getJSONObject(it) }
+    private val validRoles = setOf("owner", "caregiver", "viewer")
+    private val validConnectionStatuses = setOf("online", "offline", "unknown")
+    private val validCapabilities = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "HARDWARE_EVENTS")
+    private val validLedOrigins = setOf("IDLE", "REMINDER", "REMOTE", "TEST", "BUTTON_TEST", "SAFETY")
+    private val validTelemetryErrors = setOf("HARDWARE_LOG_FULL", "HARDWARE_STORAGE_ERROR")
+    private val validCommandActions = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE")
+    private val validCommandStatuses = setOf("pending", "received", "executed", "error", "expired", "superseded")
+    private val validHardwareEventKinds = setOf("BUTTON_PRESSED", "SENSOR_CHANGED", "LED_CHANGED", "MODE_CHANGED", "HARDWARE_ERROR")
+
+    private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+    private fun JSONObject.optNullableLong(key: String): Long? =
+        if (!has(key) || isNull(key)) null else getLong(key)
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (!has(key) || isNull(key)) null else getString(key)
+
     private fun JSONObject.identity() {
         require(getString("id").matches(Regex("[a-f0-9]{24}")))
         require(getString("name").isNotBlank())
         getJSONArray("lowStock")
     }
-    fun list(result:JSONObject):JSONArray = result.getJSONArray("devices").also { rows -> rows.objects().forEach { it.identity() } }
-    fun detail(result:JSONObject):JSONObject = result.also { d ->
-        d.identity();require(d.getString("role") in setOf("owner","caregiver","viewer"))
-        require(d.getLong("revision")>=0);d.getString("ownerUid");d.getJSONObject("members")
-        if(!d.isNull("lastSeen"))d.getLong("lastSeen")
-        val slots=d.getJSONArray("slots").objects();require(slots.size==4)
-        require(slots.map { it.getInt("slot") }.toSet()==setOf(1,2,3,4))
+
+    fun list(result: JSONObject): JSONArray = result.getJSONArray("devices").also { rows ->
+        rows.objects().forEach { it.identity() }
+    }
+
+    fun detail(result: JSONObject): JSONObject = result.also { d ->
+        d.identity(); require(d.getString("role") in validRoles)
+        require(d.getLong("revision") >= 0); d.getString("ownerUid"); d.getJSONObject("members")
+        if (!d.isNull("lastSeen")) d.getLong("lastSeen")
+        val slots = d.getJSONArray("slots").objects(); require(slots.size == 4)
+        require(slots.map { it.getInt("slot") }.toSet() == setOf(1, 2, 3, 4))
         slots.forEach { s ->
-            s.getInt("stock");s.getInt("units");s.getInt("threshold");s.getBoolean("decrementOnAccess")
-            if(!s.isNull("treatmentId"))s.getString("treatmentId")
+            s.getInt("stock"); s.getInt("units"); s.getInt("threshold"); s.getBoolean("decrementOnAccess")
+            if (!s.isNull("treatmentId")) s.getString("treatmentId")
         }
-        d.getJSONArray("patients").objects().forEach { it.getString("id");it.getString("name") }
+        d.getJSONArray("patients").objects().forEach { it.getString("id"); it.getString("name") }
         d.getJSONArray("treatments").objects().forEach { t ->
-            t.getString("id");t.getString("patientId");t.getString("medicamento");t.getInt("compartimento")
-            t.getLong("revision");t.getBoolean("activo");t.getLong("fechaInicio")
-            if(!t.isNull("fechaFin"))t.getLong("fechaFin")
-            val hours=t.getJSONArray("horarios");(0 until hours.length()).forEach { hours.getString(it) }
+            t.getString("id"); t.getString("patientId"); t.getString("medicamento"); t.getInt("compartimento")
+            t.getLong("revision"); t.getBoolean("activo"); t.getLong("fechaInicio")
+            if (!t.isNull("fechaFin")) t.getLong("fechaFin")
+            val hours = t.getJSONArray("horarios"); (0 until hours.length()).forEach { hours.getString(it) }
         }
         d.getJSONArray("events").objects().forEach { event ->
-            require(event.getString("kind") in setOf("ACCESS","ALERT","SILENCED","MISSED"))
+            require(event.getString("kind") in setOf("ACCESS", "ALERT", "SILENCED", "MISSED"))
             require(event.getInt("slot") in 1..4)
         }
+    }
+
+    fun parseCommand(cmd: JSONObject): DispenserCommand {
+        val id = cmd.getString("id")
+        require(id.isNotBlank())
+        val requestId = cmd.getString("requestId")
+        require(requestId.matches(Regex("[a-f0-9]{32}")))
+        val sequence = cmd.getLong("sequence")
+        require(sequence >= 0)
+        val action = cmd.getString("action")
+        require(action in validCommandActions)
+        val slot = if (cmd.has("slot") && !cmd.isNull("slot")) {
+            cmd.getInt("slot").also { require(it in 1..4) }
+        } else null
+        val parameters = cmd.getJSONObject("parameters")
+        val status = cmd.getString("status")
+        require(status in validCommandStatuses)
+        val createdAt = cmd.getLong("createdAt")
+        val expiresAt = cmd.getLong("expiresAt")
+        require(createdAt > 0 && expiresAt >= createdAt)
+        return DispenserCommand(
+            id = id,
+            requestId = requestId,
+            sequence = sequence,
+            action = action,
+            slot = slot,
+            parameters = JSONObject(parameters.toString()),
+            status = status,
+            createdAt = createdAt,
+            expiresAt = expiresAt,
+            acknowledgedAt = cmd.optNullableLong("acknowledgedAt"),
+            completedAt = cmd.optNullableLong("completedAt"),
+            deviceObservedAt = cmd.optNullableLong("deviceObservedAt"),
+            resultCode = cmd.optNullableString("resultCode"),
+            resultMessage = cmd.optNullableString("resultMessage"),
+        )
+    }
+
+    fun commandResponse(result: JSONObject): Pair<DispenserCommand, Boolean> {
+        val command = parseCommand(result.getJSONObject("command"))
+        val duplicate = result.getBoolean("duplicate")
+        return command to duplicate
+    }
+
+    fun control(result: JSONObject): DispenserControl {
+        val schema = result.getInt("schema")
+        require(schema == 2) { "Esquema de control no soportado: $schema" }
+        val serverNow = result.getLong("serverNow")
+        require(serverNow > 0)
+        val deviceId = result.getString("deviceId")
+        require(deviceId.matches(Regex("[a-f0-9]{24}")))
+        val name = result.getString("name")
+        require(name.isNotBlank())
+        val role = result.getString("role")
+        require(role in validRoles)
+
+        val connObj = result.getJSONObject("connection")
+        val connStatus = connObj.getString("status")
+        require(connStatus in validConnectionStatuses)
+        val staleAfterMs = connObj.getLong("staleAfterMs")
+        require(staleAfterMs > 0)
+        val connection = DispenserConnection(
+            status = connStatus,
+            lastCommunicationAt = connObj.optNullableLong("lastCommunicationAt"),
+            lastReportAt = connObj.optNullableLong("lastReportAt"),
+            staleAfterMs = staleAfterMs,
+        )
+
+        val protocol = if (result.has("protocol") && !result.isNull("protocol")) {
+            result.getInt("protocol").also { require(it == 2) }
+        } else null
+        val firmware = result.optNullableString("firmware")
+
+        val capsArr = result.getJSONArray("capabilities")
+        val capabilities = (0 until capsArr.length()).map { idx ->
+            capsArr.getString(idx).also { require(it in validCapabilities) }
+        }.toSet()
+
+        val reported = if (result.has("reported") && !result.isNull("reported")) {
+            val rep = result.getJSONObject("reported")
+            val ledsArr = rep.getJSONArray("leds")
+            require(ledsArr.length() == 4)
+            val leds = (0 until 4).map { ledsArr.getBoolean(it) }
+
+            val sensorsArr = rep.getJSONArray("sensors")
+            require(sensorsArr.length() == 4)
+            val sensors = (0 until 4).map { if (sensorsArr.isNull(it)) null else sensorsArr.getBoolean(it) }
+
+            val buttonsArr = rep.getJSONArray("buttons")
+            require(buttonsArr.length() == 4)
+            val buttons = (0 until 4).map { if (buttonsArr.isNull(it)) null else buttonsArr.getBoolean(it) }
+
+            val remindersArr = rep.getJSONArray("reminderActive")
+            require(remindersArr.length() == 4)
+            val reminders = (0 until 4).map { remindersArr.getBoolean(it) }
+
+            val originsArr = rep.getJSONArray("ledOrigins")
+            require(originsArr.length() == 4)
+            val origins = (0 until 4).map { idx ->
+                originsArr.getString(idx).also { require(it in validLedOrigins) }
+            }
+
+            val telemetryError = rep.optNullableString("telemetryError")?.also {
+                require(it in validTelemetryErrors)
+            }
+            val reportSequence = rep.getLong("reportSequence")
+            require(reportSequence >= 0)
+            val uptimeMs = rep.getLong("uptimeMs")
+            require(uptimeMs >= 0)
+            val receivedAt = rep.getLong("receivedAt")
+            require(receivedAt > 0)
+
+            DispenserReported(
+                leds = leds,
+                sensors = sensors,
+                buttons = buttons,
+                reminderActive = reminders,
+                ledOrigins = origins,
+                testModeUntil = rep.optNullableLong("testModeUntil"),
+                telemetryError = telemetryError,
+                bootId = rep.getString("bootId"),
+                sessionId = rep.getString("sessionId"),
+                reportSequence = reportSequence,
+                uptimeMs = uptimeMs,
+                receivedAt = receivedAt,
+            )
+        } else null
+
+        val desiredObj = result.getJSONObject("desired")
+        val desired = mutableMapOf<Int, DispenserDesiredSlot>()
+        desiredObj.keys().asSequence().forEach { key ->
+            require(key in setOf("1", "2", "3", "4"))
+            if (!desiredObj.isNull(key)) {
+                val slotNum = key.toInt()
+                val d = desiredObj.getJSONObject(key)
+                val seq = d.getLong("sequence")
+                require(seq >= 0)
+                val reqAt = d.getLong("requestedAt")
+                val expAt = d.getLong("expiresAt")
+                require(reqAt > 0 && expAt >= reqAt)
+                val commandId = d.getString("commandId")
+                require(commandId.isNotBlank())
+                desired[slotNum] = DispenserDesiredSlot(
+                    slot = slotNum,
+                    on = d.getBoolean("on"),
+                    commandId = commandId,
+                    sequence = seq,
+                    requestedAt = reqAt,
+                    expiresAt = expAt,
+                )
+            }
+        }
+
+        val commandsArr = result.getJSONArray("commands")
+        require(commandsArr.length() <= 16)
+        val commands = commandsArr.objects().map { parseCommand(it) }
+
+        val eventsArr = result.getJSONArray("hardwareEvents")
+        require(eventsArr.length() <= 24)
+        val hardwareEvents = eventsArr.objects().map { e ->
+            val id = e.getString("id")
+            require(id.isNotBlank())
+            val bootId = e.getString("bootId")
+            val seq = e.getLong("sequence")
+            require(seq >= 0)
+            val kind = e.getString("kind")
+            require(kind in validHardwareEventKinds)
+            val slot = e.getInt("slot")
+            require(slot in 0..4)
+            val value = e.getBoolean("value")
+            val source = e.getString("source")
+            require(source.isNotBlank())
+            val observedAt = e.optNullableLong("observedAt")
+            val uptimeMs = e.getLong("uptimeMs")
+            require(uptimeMs >= 0)
+            val receivedAt = e.getLong("receivedAt")
+            require(receivedAt > 0)
+            DispenserHardwareEvent(
+                id = id,
+                bootId = bootId,
+                sequence = seq,
+                kind = kind,
+                slot = slot,
+                value = value,
+                source = source,
+                observedAt = observedAt,
+                uptimeMs = uptimeMs,
+                receivedAt = receivedAt,
+            )
+        }
+
+        val pollAfterMs = result.getLong("pollAfterMs")
+        require(pollAfterMs > 0)
+
+        return DispenserControl(
+            schema = schema,
+            serverNow = serverNow,
+            deviceId = deviceId,
+            name = name,
+            role = role,
+            connection = connection,
+            protocol = protocol,
+            firmware = firmware,
+            capabilities = capabilities,
+            reported = reported,
+            desired = desired,
+            commands = commands,
+            hardwareEvents = hardwareEvents,
+            pollAfterMs = pollAfterMs,
+        )
     }
 }

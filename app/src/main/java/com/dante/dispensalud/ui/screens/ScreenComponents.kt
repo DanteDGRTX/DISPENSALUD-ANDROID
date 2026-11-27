@@ -70,7 +70,18 @@ internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: Strin
     DsCard {
         Text(treatment?.medicamento ?: "Tratamiento registrado", style = MaterialTheme.typography.titleMedium)
         if (patientName != null) Text(patientName, color = DispensaludColors.TextSecondary)
-        treatment?.let { Text(it.dosis, color = DispensaludColors.TextSecondary) }
+        treatment?.let {
+            Text(it.dosis, color = DispensaludColors.TextSecondary)
+            Text(
+                if (it.compartimento in 1..DataConventions.PHYSICAL_COMPARTMENT_COUNT) {
+                    "Casilla física ${it.compartimento} de ${DataConventions.PHYSICAL_COMPARTMENT_COUNT}"
+                } else {
+                    "Compartimento anterior ${it.compartimento}: requiere reasignación a casilla 1 a 4"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (it.compartimento in 1..DataConventions.PHYSICAL_COMPARTMENT_COUNT) DispensaludColors.Primary else DispensaludColors.Warning,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(Formats.dateTime(dose.fechaHoraProgramada), style = MaterialTheme.typography.titleSmall)
         dose.fechaHoraReal?.let { Text("Toma registrada: ${Formats.dateTime(it)}", style = MaterialTheme.typography.bodySmall) }

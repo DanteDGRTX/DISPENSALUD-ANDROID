@@ -8,6 +8,7 @@ import java.util.UUID
 
 object DataConventions {
     const val COMPARTMENT_COUNT = 28
+    const val PHYSICAL_COMPARTMENT_COUNT = 4
     val zone: ZoneId = ZoneId.of("America/Lima")
     fun newId(): String = UUID.randomUUID().toString()
     fun validateId(id: String) {

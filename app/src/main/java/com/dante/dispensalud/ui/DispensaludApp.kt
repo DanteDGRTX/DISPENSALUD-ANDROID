@@ -29,6 +29,8 @@ import androidx.navigation.navArgument
 import com.dante.dispensalud.DispensaludApplication
 import com.dante.dispensalud.domain.AppResult
 import com.dante.dispensalud.domain.auth.AuthSession
+import com.dante.dispensalud.domain.auth.LocalPresentationProfile
+import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.viewmodel.AuthViewModel
 import com.dante.dispensalud.viewmodel.AccountWorkspaceViewModel
 import com.dante.dispensalud.ui.components.*
@@ -58,11 +60,14 @@ fun DispensaludApp(application: DispensaludApplication) {
     val current = session
     when {
         current is AuthSession.Verified -> {
+            val activeProfile = profile.profile.takeIf { profile.uid == current.user.uid } ?: PresentationProfile.CUIDADOR
             if (profile.uid == current.user.uid && profile.profile == null) ProfileChoiceDialog(auth::selectProfile)
             val state by workspace.state.collectAsStateWithLifecycle()
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { auth.refreshSession() }
-            AccountWorkspace(current.user, state, workspace::retry, operation.loading,
-                onSignOut = { workspace.revoke(); auth.signOut() }, accountContent = authContent, syncContent = { AccountSyncPanel(workspace) })
+            CompositionLocalProvider(LocalPresentationProfile provides activeProfile) {
+                AccountWorkspace(current.user, state, workspace::retry, operation.loading,
+                    onSignOut = { workspace.revoke(); auth.signOut() }, accountContent = authContent, syncContent = { AccountSyncPanel(workspace) })
+            }
         }
         current == AuthSession.SignedOut && demo -> PatientWorkspace(demoMode = true,
             onExit = { demo = false }, welcome = { onEnter -> WelcomeScreen(application, { demo = false }, onEnter) })
@@ -138,7 +143,8 @@ internal fun PatientWorkspace(
                     onPatients = { nav.navigate("patients") },
                     onTreatments = { nav.navigate("patient/$it") },
                     onAlerts = { nav.navigate("alerts") }, demoMode = demoMode, doseActions = workspaceViewModel(factory),
-                    summary = if (demoMode) null else workspaceViewModel(factory))
+                    summary = if (demoMode) null else workspaceViewModel(factory),
+                    onDevice = if (demoMode) null else ({ nav.navigate("device") { launchSingleTop = true } }))
             }
             composable("patients") {
                 PatientsScreen(workspaceViewModel(factory),
