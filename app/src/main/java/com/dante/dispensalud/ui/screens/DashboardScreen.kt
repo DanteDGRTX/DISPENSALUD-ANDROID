@@ -299,15 +299,22 @@ private fun ElderDashboardContent(
                 ) {
                     if (next == null && duePendingDose == null) {
                         Text(
-                            "No tienes recordatorios pendientes por ahora",
+                            "No hay próximos recordatorios programados",
                             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Tus medicamentos de hoy están al día.",
+                            "Consulta o actualiza tus medicamentos y horarios en Mis medicamentos.",
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
                             color = DispensaludColors.TextSecondary,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        SecondaryButton(
+                            text = "Ver mis medicamentos",
+                            onClick = { onTreatments(data.patient.id) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                            icon = Icons.Outlined.MedicalServices,
                         )
                     } else {
                         val featuredDose = duePendingDose ?: requireNotNull(next)
@@ -497,36 +504,79 @@ private fun ElderActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val fontScale = LocalDensity.current.fontScale
     DsCard(
         modifier = modifier.heightIn(min = 84.dp),
         onClick = onClick,
         borderColor = DispensaludColors.Primary.copy(alpha = 0.55f),
-        contentPadding = PaddingValues(18.dp),
+        contentPadding = PaddingValues(if (fontScale >= 1.5f) 14.dp else 18.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            GlowIcon(icon = icon, size = 54.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                    color = DispensaludColors.TextSecondary,
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compactRow = maxWidth < 280.dp || fontScale >= 1.75f
+            if (compactRow) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        GlowIcon(icon = icon, size = 48.dp)
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = DispensaludColors.Primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Text(
+                        text = title,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                        fontWeight = FontWeight.Bold,
+                        softWrap = true,
+                    )
+                    Text(
+                        text = subtitle,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                        color = DispensaludColors.TextSecondary,
+                        softWrap = true,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    GlowIcon(icon = icon, size = 54.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = title,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                            fontWeight = FontWeight.Bold,
+                            softWrap = true,
+                        )
+                        Text(
+                            text = subtitle,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                            color = DispensaludColors.TextSecondary,
+                            softWrap = true,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = DispensaludColors.Primary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
             }
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = DispensaludColors.Primary,
-                modifier = Modifier.size(28.dp),
-            )
         }
     }
 }

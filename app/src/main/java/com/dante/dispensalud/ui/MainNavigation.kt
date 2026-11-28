@@ -133,6 +133,7 @@ internal fun ElderSimpleBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val insets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -140,50 +141,56 @@ internal fun ElderSimpleBottomBar(
             .windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
     ) {
         HorizontalDivider(thickness = 1.dp, color = DispensaludColors.NavBorder)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            destinations.forEachIndexed { index, item ->
-                val isSelected = index == selectedIndex
-                val contentColor = if (isSelected) DispensaludColors.NavAccent else DispensaludColors.TextPrimary
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 64.dp)
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.Tab,
-                            onClick = { onItemSelected(index) },
-                        ),
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) DispensaludColors.Primary.copy(alpha = 0.18f) else Color.Transparent,
-                    border = if (isSelected) BorderStroke(1.5.dp, DispensaludColors.NavAccent) else BorderStroke(1.dp, DispensaludColors.Border),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val veryTight = (maxWidth / fontScale) < 210.dp
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (veryTight) 4.dp else 8.dp, vertical = 8.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(if (veryTight) 4.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                destinations.forEachIndexed { index, item ->
+                    val isSelected = index == selectedIndex
+                    val contentColor = if (isSelected) DispensaludColors.NavAccent else DispensaludColors.TextPrimary
+                    val tabWeight = if (item.title.length > 8) 1.45f else 1f
+                    Surface(
+                        modifier = Modifier
+                            .weight(tabWeight)
+                            .heightIn(min = 64.dp)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = { onItemSelected(index) },
+                            ),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) DispensaludColors.Primary.copy(alpha = 0.18f) else Color.Transparent,
+                        border = if (isSelected) BorderStroke(1.5.dp, DispensaludColors.NavAccent) else BorderStroke(1.dp, DispensaludColors.Border),
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = contentColor,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Text(
-                            text = item.title,
-                            color = contentColor,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            softWrap = true,
-                            maxLines = 2,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (veryTight) 2.dp else 6.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier.size(if (veryTight) 22.dp else 26.dp),
+                            )
+                            Text(
+                                text = item.title,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = contentColor,
+                                style = if (veryTight) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                softWrap = true,
+                            )
+                        }
                     }
                 }
             }

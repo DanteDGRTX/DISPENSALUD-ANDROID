@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -18,8 +20,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
@@ -66,6 +70,26 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DispenserControlAndElderProfileUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    private fun SemanticsNodeInteraction.assertNoTextOverflowAndWithinRoot(label: String): SemanticsNodeInteraction {
+        val node = fetchSemanticsNode()
+        val rootBounds = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "$label se sale horizontalmente (${node.boundsInRoot.left}..${node.boundsInRoot.right} vs 0..${rootBounds.right})",
+            node.boundsInRoot.left >= -0.5f && node.boundsInRoot.right <= rootBounds.right + 0.5f,
+        )
+        val layouts = mutableListOf<TextLayoutResult>()
+        val action = node.config.getOrElseNullable(SemanticsActions.GetTextLayoutResult) { null }
+        action?.action?.invoke(layouts)
+        assertTrue("$label no expuso TextLayoutResult", layouts.isNotEmpty())
+        layouts.forEach { result ->
+            assertTrue(
+                "$label tiene recorte/overflow visual (size=${result.size}, mpWidth=${result.multiParagraph.width}, didOverflowWidth=${result.didOverflowWidth}, didOverflowHeight=${result.didOverflowHeight}, lines=${result.lineCount})",
+                !result.hasVisualOverflow,
+            )
+        }
+        return this
+    }
 
     @Test fun `control del dispensador muestra 4 casillas fisicas diferencia orden pendiente de estado fisico y reintenta con mismo requestId`() {
         val deviceId = "a".repeat(24)
@@ -208,14 +232,18 @@ class DispenserControlAndElderProfileUiTest {
             }
         }
 
-        // Comprueba en fontScale 1.0, 1.55 y 2.0 que el recordatorio y los 3 accesos grandes son visibles y accionables:
+        // Comprueba en fontScale 1.0, 1.55 y 2.0 que el recordatorio y los 3 accesos grandes son visibles, sin overflow visual, y accionables:
         for (currentScale in listOf(1.0f, 1.55f, 2.0f)) {
             ui.runOnIdle { scale = currentScale }
             ui.waitForIdle()
             ui.onNodeWithText("Próximo recordatorio").performScrollTo().assertIsDisplayed()
+                .assertNoTextOverflowAndWithinRoot("Próximo recordatorio @$currentScale")
             ui.onNodeWithText("Mis medicamentos").performScrollTo().assertIsDisplayed()
+                .assertNoTextOverflowAndWithinRoot("Mis medicamentos @$currentScale")
             ui.onNodeWithText("Mi pastillero").performScrollTo().assertIsDisplayed()
+                .assertNoTextOverflowAndWithinRoot("Mi pastillero @$currentScale")
             ui.onNodeWithText("Mis avisos").performScrollTo().assertIsDisplayed()
+                .assertNoTextOverflowAndWithinRoot("Mis avisos @$currentScale")
             // Sin estadísticas técnicas ni barra de progreso en la vista inicial:
             ui.onNodeWithText("Progreso registrado hoy").assertDoesNotExist()
             ui.onNodeWithText("Ver historial de tomas").assertDoesNotExist()
@@ -235,9 +263,21 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Pacientes y personas").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, openedHistory)
         assertEquals(1, openedPatients)
+
+        // Cuando no hay próxima dosis ni dosis pendiente, muestra mensaje descriptivo neutro (sin afirmar cumplimiento clínico):
+        ui.runOnIdle {
+            dosesRepo.source.result.value = com.dante.dispensalud.domain.AppResult.Success(emptyList())
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("No hay próximos recordatorios programados").performScrollTo().assertIsDisplayed()
+            .assertNoTextOverflowAndWithinRoot("Vacío próximo recordatorio")
+        ui.onNodeWithText("Tus medicamentos de hoy están al día.").assertDoesNotExist()
+        ui.onNodeWithText("Ver mis medicamentos").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(2, openedMedicamentos)
     }
 
-    @Test fun `barra inferior en perfil Usuario muestra exactamente 3 destinos legibles mientras Cuidador mantiene 4`() {
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    @Test fun `barra inferior en perfil Usuario muestra exactamente 3 destinos legibles sin overflow en 320dp y fontScale 2_0 mientras Cuidador mantiene 4`() {
         var profile by mutableStateOf(PresentationProfile.USUARIO)
         ui.setContent {
             CompositionLocalProvider(
@@ -261,10 +301,13 @@ class DispenserControlAndElderProfileUiTest {
             }
         }
         ui.waitForIdle()
-        // En Usuario: exactamente 3 destinos (Inicio, Mi pastillero, Avisos), con altura mínima de 56dp incluso a fontScale 2.0:
+        // En Usuario (320dp, fontScale 2.0): exactamente 3 destinos, sin hasVisualOverflow y con altura >= 56dp:
         ui.onNodeWithText("Inicio").assertIsDisplayed().assertIsSelected().assertHeightIsAtLeast(56.dp)
+            .assertNoTextOverflowAndWithinRoot("Tab Inicio 320dp@2.0")
         ui.onNodeWithText("Mi pastillero").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+            .assertNoTextOverflowAndWithinRoot("Tab Mi pastillero 320dp@2.0")
         ui.onNodeWithText("Avisos").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+            .assertNoTextOverflowAndWithinRoot("Tab Avisos 320dp@2.0")
         ui.onNodeWithText("Pacientes").assertDoesNotExist()
         ui.onNodeWithText("Historial").assertDoesNotExist()
 
@@ -286,7 +329,8 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Alertas").assertIsDisplayed()
     }
 
-    @Test fun `avisos en perfil Usuario muestra solo Pendientes y Todos inicialmente vacio simple y filtros detallados cerrados`() {
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    @Test fun `avisos en perfil Usuario muestra solo Pendientes y Todos sin overflow en 320dp y fontScale 2_0 vacio simple y filtros detallados cerrados`() {
         val fakeAlerts = FakeAlerts().apply {
             source.result.value = com.dante.dispensalud.domain.AppResult.Success(
                 listOf(
@@ -298,7 +342,10 @@ class DispenserControlAndElderProfileUiTest {
         val patientsVm = PatientsViewModel(FakePatients())
 
         ui.setContent {
-            CompositionLocalProvider(LocalPresentationProfile provides PresentationProfile.USUARIO) {
+            CompositionLocalProvider(
+                LocalPresentationProfile provides PresentationProfile.USUARIO,
+                LocalDensity provides Density(LocalDensity.current.density, fontScale = 2.0f),
+            ) {
                 DispensaludTheme {
                     AlertsScreen(alertsVm, patientsVm)
                 }
@@ -306,10 +353,13 @@ class DispenserControlAndElderProfileUiTest {
         }
         ui.waitForIdle()
 
-        // Solo dos filtros principales visibles y vacío simple porque no hay pendientes:
-        ui.onNodeWithText("Pendientes").assertIsDisplayed()
-        ui.onNodeWithText("Todos").assertIsDisplayed()
-        ui.onNodeWithText("No tienes avisos pendientes").assertIsDisplayed()
+        // Solo dos filtros principales visibles, sin overflow en 320dp@2.0, y vacío simple porque no hay pendientes:
+        ui.onNodeWithText("Pendientes").performScrollTo().assertIsDisplayed()
+            .assertNoTextOverflowAndWithinRoot("Filtro Pendientes 320dp@2.0")
+        ui.onNodeWithText("Todos").performScrollTo().assertIsDisplayed()
+            .assertNoTextOverflowAndWithinRoot("Filtro Todos 320dp@2.0")
+        ui.onNodeWithText("No tienes avisos pendientes").performScrollTo().assertIsDisplayed()
+            .assertNoTextOverflowAndWithinRoot("Vacío avisos 320dp@2.0")
         // Los chips técnicos de tipos están ocultos inicialmente:
         ui.onNodeWithText("Todos los tipos").assertDoesNotExist()
         ui.onNodeWithText("Todos los pacientes").assertDoesNotExist()

@@ -64,36 +64,39 @@ fun AlertsScreen(
             }
             // Two primary visible filters: Pendientes (readFilter == 1) and Todos (readFilter == 0)
             item {
-                val useColumn = LocalDensity.current.fontScale >= 1.5f
-                if (useColumn) {
-                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ElderFilterTab(
-                            title = "Pendientes",
-                            selected = readFilter == 1,
-                            onClick = { readFilter = 1 },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        ElderFilterTab(
-                            title = "Todos",
-                            selected = readFilter == 0,
-                            onClick = { readFilter = 0 },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ElderFilterTab(
-                            title = "Pendientes",
-                            selected = readFilter == 1,
-                            onClick = { readFilter = 1 },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ElderFilterTab(
-                            title = "Todos",
-                            selected = readFilter == 0,
-                            onClick = { readFilter = 0 },
-                            modifier = Modifier.weight(1f),
-                        )
+                val fontScale = LocalDensity.current.fontScale
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val useColumn = maxWidth < 360.dp || fontScale >= 1.35f
+                    if (useColumn) {
+                        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ElderFilterTab(
+                                title = "Pendientes",
+                                selected = readFilter == 1,
+                                onClick = { readFilter = 1 },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ElderFilterTab(
+                                title = "Todos",
+                                selected = readFilter == 0,
+                                onClick = { readFilter = 0 },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ElderFilterTab(
+                                title = "Pendientes",
+                                selected = readFilter == 1,
+                                onClick = { readFilter = 1 },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ElderFilterTab(
+                                title = "Todos",
+                                selected = readFilter == 0,
+                                onClick = { readFilter = 0 },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -261,13 +264,18 @@ private fun ElderFilterTab(
         color = if (selected) DispensaludColors.Primary.copy(alpha = 0.20f) else DispensaludColors.Card,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) DispensaludColors.Primary else DispensaludColors.Border),
     ) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text = title,
+                modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (selected) DispensaludColors.Primary else DispensaludColors.TextPrimary,
                 textAlign = TextAlign.Center,
+                softWrap = true,
             )
         }
     }
