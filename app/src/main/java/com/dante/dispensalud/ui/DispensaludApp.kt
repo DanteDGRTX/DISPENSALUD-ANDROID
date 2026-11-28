@@ -87,10 +87,12 @@ internal fun PatientWorkspace(
     syncContent: @Composable () -> Unit = {},
 ) {
     require(demoMode || factory != null) { "La cuenta requiere repositorios propios" }
+    val presentationProfile = if (demoMode) PresentationProfile.CUIDADOR else LocalPresentationProfile.current
+    val isElderUser = presentationProfile == PresentationProfile.USUARIO
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val main = isMainDestination(entry?.destination)
+    val main = isMainDestination(entry?.destination, presentationProfile)
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     var showAbout by rememberSaveable { mutableStateOf(false) }
     if (showAbout) AboutDialog { showAbout = false }
@@ -113,7 +115,7 @@ internal fun PatientWorkspace(
                 },
                 actions = {
                     if (demoMode) IconButton(onClick = { showAbout = true }) { Icon(Icons.Outlined.Info, "Acerca de Dispensalud") }
-                    if (!demoMode && route != "device") IconButton(onClick = { nav.navigate("device") { launchSingleTop = true } }) {
+                    if (!demoMode && !isElderUser && route != "device") IconButton(onClick = { nav.navigate("device") { launchSingleTop = true } }) {
                         Icon(Icons.Outlined.Medication, "Mi pastillero")
                     }
                     if (!demoMode && route != "account") IconButton(onClick = { nav.navigate("account") { launchSingleTop = true } }) {
@@ -129,7 +131,7 @@ internal fun PatientWorkspace(
             if (!demoMode) syncContent()
         } },
         bottomBar = {
-            if (main) DispensaludBottomBar(entry?.destination, onNavigate = nav::navigateToMainTab)
+            if (main) DispensaludBottomBar(entry?.destination, onNavigate = nav::navigateToMainTab, profile = presentationProfile)
         },
     ) { padding ->
         NavHost(nav, startDestination = if (demoMode) "welcome" else "home", modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
@@ -142,9 +144,15 @@ internal fun PatientWorkspace(
                 DashboardScreen(workspaceViewModel(factory), workspaceViewModel(factory), workspaceViewModel(factory),
                     onPatients = { nav.navigate("patients") },
                     onTreatments = { nav.navigate("patient/$it") },
-                    onAlerts = { nav.navigate("alerts") }, demoMode = demoMode, doseActions = workspaceViewModel(factory),
+                    onAlerts = { if (isElderUser) nav.navigateToMainTab("alerts") else nav.navigate("alerts") },
+                    demoMode = demoMode, doseActions = workspaceViewModel(factory),
                     summary = if (demoMode) null else workspaceViewModel(factory),
-                    onDevice = if (demoMode) null else ({ nav.navigate("device") { launchSingleTop = true } }))
+                    onDevice = if (demoMode) null else ({
+                        if (isElderUser) nav.navigateToMainTab("device")
+                        else nav.navigate("device") { launchSingleTop = true }
+                    }),
+                    onHistory = { nav.navigate("history") },
+                    onAccount = if (demoMode) null else ({ nav.navigate("account") { launchSingleTop = true } }))
             }
             composable("patients") {
                 PatientsScreen(workspaceViewModel(factory),

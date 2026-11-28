@@ -3,6 +3,8 @@ package com.dante.dispensalud.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -10,30 +12,46 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dante.dispensalud.domain.auth.LocalPresentationProfile
+import com.dante.dispensalud.domain.auth.PresentationProfile
+import com.dante.dispensalud.domain.model.DoseStatus
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.*
-import com.dante.dispensalud.domain.auth.LocalPresentationProfile
-import com.dante.dispensalud.domain.auth.PresentationProfile
-import com.dante.dispensalud.domain.model.DoseStatus
 
 @Composable
-fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treatmentsVM: TreatmentViewModel,
-    onPatients: () -> Unit, onTreatments: (String) -> Unit, onAlerts: () -> Unit, demoMode: Boolean = true, doseActions: DoseActionsViewModel? = null,
-    summary: CareSummaryViewModel? = null, onDevice: (() -> Unit)? = null,
-    presentationProfile: PresentationProfile = LocalPresentationProfile.current) {
+fun DashboardScreen(
+    vm: DashboardViewModel,
+    patientsVM: PatientsViewModel,
+    treatmentsVM: TreatmentViewModel,
+    onPatients: () -> Unit,
+    onTreatments: (String) -> Unit,
+    onAlerts: () -> Unit,
+    demoMode: Boolean = true,
+    doseActions: DoseActionsViewModel? = null,
+    summary: CareSummaryViewModel? = null,
+    onDevice: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onAccount: (() -> Unit)? = null,
+    presentationProfile: PresentationProfile = LocalPresentationProfile.current,
+) {
     val isElderUser = presentationProfile == PresentationProfile.USUARIO
-    var showAdvanced by rememberSaveable(isElderUser) { mutableStateOf(!isElderUser) }
+    var showAdvanced by rememberSaveable(isElderUser) { mutableStateOf(false) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     // Keep inference observed for the whole screen; scrolling a lazy card must not cancel it.
-    val summaryState=if(summary==null) CareSummaryState.Idle else summary.state.collectAsStateWithLifecycle().value
-    val summaryPatient=(state as? UiState.Success)?.data?.patient?.id
-    LaunchedEffect(summary,summaryPatient,state is UiState.Error,state == UiState.Empty) {
-        if(state is UiState.Success || state is UiState.Error || state == UiState.Empty)
+    val summaryState = if (summary == null) CareSummaryState.Idle else summary.state.collectAsStateWithLifecycle().value
+    val summaryPatient = (state as? UiState.Success)?.data?.patient?.id
+    LaunchedEffect(summary, summaryPatient, state is UiState.Error, state == UiState.Empty) {
+        if (state is UiState.Success || state is UiState.Error || state == UiState.Empty) {
             summary?.selectPatient(summaryPatient)
+        }
     }
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val patients by patientsVM.uiState.collectAsStateWithLifecycle()
@@ -47,23 +65,42 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
         treatmentsVM.selectPatient(selected)
     }
     val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+    val patientsList = (patients as? UiState.Success)?.data.orEmpty()
+
+    if (isElderUser) {
+        ElderDashboardContent(
+            state = state,
+            patients = patients,
+            patientsList = patientsList,
+            selectedPatientId = selected,
+            onSelectPatient = { selected = it },
+            onRetryPatients = patientsVM::retry,
+            onRetryDashboard = vm::retry,
+            treatmentMap = treatmentMap,
+            treatmentsState = treatments,
+            onRetryTreatments = treatmentsVM::retry,
+            demoMode = demoMode,
+            doseActions = doseActions,
+            summary = summary,
+            summaryState = summaryState,
+            showAdvanced = showAdvanced,
+            onToggleAdvanced = { showAdvanced = !showAdvanced },
+            onPatients = onPatients,
+            onTreatments = onTreatments,
+            onAlerts = onAlerts,
+            onDevice = onDevice,
+            onHistory = onHistory,
+            onAccount = onAccount,
+        )
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isElderUser) 20.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
-            ScreenHeading(
-                "Tu panel de cuidado",
-                if (isElderUser) "Tus medicamentos y próximo recordatorio · ${Formats.dayHeader(Formats.today())}"
-                else Formats.dayHeader(Formats.today()),
-            )
-        }
-        if (isElderUser) {
-            item {
-                StatusBadge("Perfil Usuario · Lectura fácil y botones amplios", DispensaludColors.Primary, Icons.Outlined.AccessibilityNew)
-            }
-        }
+        item { ScreenHeading("Tu panel de cuidado", Formats.dayHeader(Formats.today())) }
         item {
             PatientDirectory(patients, patientsVM::retry) {
                 PatientSelector(it, selected, { id -> selected = id }, "Primer paciente disponible")
@@ -81,55 +118,7 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
             is UiState.Error -> item { ErrorState(current.error, vm::retry) }
             is UiState.Success -> {
                 val data = current.data
-                if (isElderUser) {
-                    item {
-                        SectionTitle("Próximo recordatorio")
-                        val next = data.proximaDosis
-                        DsCard(glow = true, borderColor = DispensaludColors.Primary) {
-                            Text("Próxima dosis", style = MaterialTheme.typography.titleMedium, color = DispensaludColors.Primary)
-                            Spacer(Modifier.height(6.dp))
-                            if (next == null) {
-                                Text("Hoy no tienes más recordatorios pendientes.", style = MaterialTheme.typography.headlineSmall)
-                                Text(
-                                    "Si necesitas revisar tus medicamentos, toca el botón de tratamientos.",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = DispensaludColors.TextSecondary,
-                                )
-                            } else {
-                                val nextTreatment = treatmentMap[next.treatmentId]
-                                Text(
-                                    nextTreatment?.medicamento ?: "Medicamento programado",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                )
-                                if (nextTreatment != null) {
-                                    Text(nextTreatment.dosis, style = MaterialTheme.typography.titleLarge, color = DispensaludColors.TextSecondary)
-                                    Text(
-                                        if (nextTreatment.compartimento in 1..4) "Abrir casilla física ${nextTreatment.compartimento} de 4"
-                                        else "Compartimento anterior ${nextTreatment.compartimento}: requiere cambiar a casilla 1 a 4",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (nextTreatment.compartimento in 1..4) DispensaludColors.Primary else DispensaludColors.Warning,
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "Horario: ${Formats.dateTime(next.fechaHoraProgramada)}",
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                            }
-                            if (!demoMode && onDevice != null) {
-                                Spacer(Modifier.height(14.dp))
-                                PrimaryButton(
-                                    text = "Abrir Mi pastillero",
-                                    onClick = onDevice,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                                    icon = Icons.Outlined.Medication,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (!demoMode && summary != null && !isElderUser) {
+                if (!demoMode && summary != null) {
                     item { CareSummaryCard(data.patient.id, summaryState, summary::generate) }
                 }
                 item {
@@ -144,12 +133,20 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                         }
                     }
                 }
-                if (!isElderUser) {
-                    item {
-                        SectionTitle("Próxima dosis")
-                        val next = data.proximaDosis
-                        if (next == null) DsCard { Text("No hay dosis futuras registradas."); Text(if(demoMode) "Los datos de ejemplo permanecen separados de tu cuenta." else "Comprueba las fechas y horarios de tus tratamientos activos.", color = DispensaludColors.TextSecondary) }
-                        else DoseCard(next, treatmentMap[next.treatmentId])
+                item {
+                    SectionTitle("Próxima dosis")
+                    val next = data.proximaDosis
+                    if (next == null) {
+                        DsCard {
+                            Text("No hay dosis futuras registradas.")
+                            Text(
+                                if (demoMode) "Los datos de ejemplo permanecen separados de tu cuenta."
+                                else "Comprueba las fechas y horarios de tus tratamientos activos.",
+                                color = DispensaludColors.TextSecondary,
+                            )
+                        }
+                    } else {
+                        DoseCard(next, treatmentMap[next.treatmentId])
                     }
                 }
                 item {
@@ -158,15 +155,19 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                         val device = data.dispositivo
                         if (!demoMode) {
                             PillBoxPreview()
-                            Text("Abre Mi pastillero para controlar las 4 casillas físicas, luces LED, sensores y recordatorios.", style = MaterialTheme.typography.bodyMedium,
-                                color = DispensaludColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
+                            Text(
+                                "Abre Mi pastillero para controlar las 4 casillas físicas, luces LED, sensores y recordatorios.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.TextSecondary,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
                             if (onDevice != null) {
                                 Spacer(Modifier.height(10.dp))
-                                SecondaryButton("Ir a Control del dispensador", onDevice, Modifier.fillMaxWidth().heightIn(min = if (isElderUser) 56.dp else 52.dp), Icons.Outlined.Medication)
+                                SecondaryButton("Ir a Control del dispensador", onDevice, Modifier.fillMaxWidth().heightIn(min = 52.dp), Icons.Outlined.Medication)
                             }
-                        }
-                        else if (device == null) PillBoxPreview()
-                        else {
+                        } else if (device == null) {
+                            PillBoxPreview()
+                        } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 PillBoxImage(Modifier.width(64.dp).height(74.dp))
                                 Column(Modifier.weight(1f)) {
@@ -176,8 +177,10 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                             }
                             Text("Imagen de referencia · Sin dispositivo vinculado", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
                             Spacer(Modifier.height(12.dp))
-                            StatusBadge(if (device.conectado) "Conectado (demo)" else "Desconectado (demo)",
-                                if (device.conectado) DispensaludColors.Success else DispensaludColors.Warning)
+                            StatusBadge(
+                                if (device.conectado) "Conectado (demo)" else "Desconectado (demo)",
+                                if (device.conectado) DispensaludColors.Success else DispensaludColors.Warning,
+                            )
                             Spacer(Modifier.height(10.dp))
                             Text("Última sincronización: ${Formats.dateTime(device.ultimaSincronizacion)}", style = MaterialTheme.typography.bodySmall, color = DispensaludColors.TextSecondary)
                             Text("Stock registrado por compartimento", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
@@ -196,48 +199,334 @@ fun DashboardScreen(vm: DashboardViewModel, patientsVM: PatientsViewModel, treat
                 if (treatments is UiState.Error) item { ErrorState((treatments as UiState.Error).error, treatmentsVM::retry) }
                 item { SectionTitle("Dosis de hoy") }
                 item {
-                    val now=rememberNow()
-                    val taken=data.dosisDelDia.count { !it.fechaHoraProgramada.isAfter(now) && it.estado in listOf(DoseStatus.TAKEN,DoseStatus.LATE) }
-                    val due=data.dosisDebidasDelDia
+                    val now = rememberNow()
+                    val taken = data.dosisDelDia.count { !it.fechaHoraProgramada.isAfter(now) && it.estado in listOf(DoseStatus.TAKEN, DoseStatus.LATE) }
+                    val due = data.dosisDebidasDelDia
                     DsCard {
-                        Text("Progreso registrado hoy",style=MaterialTheme.typography.titleMedium)
-                        Text("$taken tomas de $due dosis cuyo horario ya llegó", style = if (isElderUser) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium)
-                        if(due > 0) LinearProgressIndicator(progress={ (taken.toFloat()/due).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().padding(vertical=8.dp))
-                        Text("Las dosis futuras no cuentan como incumplidas. Las pendientes vencidas esperan confirmación.",style=MaterialTheme.typography.bodySmall)
+                        Text("Progreso registrado hoy", style = MaterialTheme.typography.titleMedium)
+                        Text("$taken tomas de $due dosis cuyo horario ya llegó")
+                        if (due > 0) LinearProgressIndicator(progress = { (taken.toFloat() / due).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                        Text("Las dosis futuras no cuentan como incumplidas. Las pendientes vencidas esperan confirmación.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (data.dosisDelDia.isEmpty()) item { DsCard { Text("No hay eventos registrados para hoy.") } }
-                items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId], actions=doseActions) }
+                items(data.dosisDelDia, key = { "dose-${it.id}" }) { DoseCard(it, treatmentMap[it.treatmentId], actions = doseActions) }
                 item { SectionTitle("Alertas recientes", trailing = { TextButton(onClick = onAlerts) { Text("Ver todas") } }) }
                 if (data.alertasRecientes.isEmpty()) item { DsCard { Text("Sin alertas registradas.") } }
                 items(data.alertasRecientes, key = { "alert-${it.id}" }) { AlertCard(it) }
-                if (isElderUser && !demoMode && summary != null) {
-                    item {
-                        DsCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Opciones avanzadas", style = MaterialTheme.typography.titleMedium)
-                                TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                                    Text(if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas")
-                                }
-                            }
-                            if (showAdvanced) {
-                                Spacer(Modifier.height(8.dp))
-                                CareSummaryCard(data.patient.id, summaryState, summary::generate)
-                            } else {
-                                Text(
-                                    "Aquí puedes consultar el resumen informativo con inteligencia artificial y detalles técnicos.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = DispensaludColors.TextSecondary,
+            }
+        }
+    }
+}
+
+@Composable
+private fun ElderDashboardContent(
+    state: UiState<com.dante.dispensalud.domain.model.DashboardData>,
+    patients: UiState<List<com.dante.dispensalud.domain.model.Patient>>,
+    patientsList: List<com.dante.dispensalud.domain.model.Patient>,
+    selectedPatientId: String?,
+    onSelectPatient: (String?) -> Unit,
+    onRetryPatients: () -> Unit,
+    onRetryDashboard: () -> Unit,
+    treatmentMap: Map<String, com.dante.dispensalud.domain.model.Treatment>,
+    treatmentsState: UiState<List<com.dante.dispensalud.domain.model.Treatment>>,
+    onRetryTreatments: () -> Unit,
+    demoMode: Boolean,
+    doseActions: DoseActionsViewModel?,
+    summary: CareSummaryViewModel?,
+    summaryState: CareSummaryState,
+    showAdvanced: Boolean,
+    onToggleAdvanced: () -> Unit,
+    onPatients: () -> Unit,
+    onTreatments: (String) -> Unit,
+    onAlerts: () -> Unit,
+    onDevice: (() -> Unit)?,
+    onHistory: (() -> Unit)?,
+    onAccount: (() -> Unit)?,
+) {
+    val now = rememberNow()
+    var recordingDose by remember { mutableStateOf<Pair<com.dante.dispensalud.domain.model.DoseEvent, Boolean>?>(null) }
+    val activeDialog = recordingDose
+    if (activeDialog != null && doseActions != null) {
+        ManualDoseDialog(activeDialog.first, activeDialog.second, doseActions) { recordingDose = null }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        val patientName = (state as? UiState.Success)?.data?.patient?.nombre
+        ScreenHeading(
+            title = if (!patientName.isNullOrBlank()) "Hola, $patientName" else "Inicio",
+            subtitle = Formats.dayHeader(Formats.today()),
+        )
+        // Only show patient selector in elder view if there are multiple patients registered
+        if (patientsList.size > 1 || patients is UiState.Error) {
+            PatientDirectory(patients, onRetryPatients) {
+                PatientSelector(it, selectedPatientId, onSelectPatient, "Cambiar persona")
+            }
+        }
+        if (demoMode) {
+            InfoBanner("Datos locales de ejemplo", Icons.Outlined.Science)
+        }
+        when (val current = state) {
+            UiState.Loading -> LoadingState()
+            UiState.Empty -> {
+                EmptyState(
+                    title = "Empieza por un paciente",
+                    message = "Registra tus datos para ver tus medicamentos y recordatorios.",
+                    actionLabel = "Ir a Pacientes",
+                    onAction = onPatients,
+                )
+            }
+            is UiState.Error -> ErrorState(current.error, onRetryDashboard)
+            is UiState.Success -> {
+                val data = current.data
+                val next = data.proximaDosis
+                val duePendingDose = data.dosisDelDia.firstOrNull {
+                    it.estado == DoseStatus.PENDING && !it.fechaHoraProgramada.isAfter(now)
+                }
+
+                // 1. Protagonist Card: Próximo recordatorio
+                SectionTitle("Próximo recordatorio")
+                DsCard(
+                    glow = true,
+                    borderColor = DispensaludColors.Primary,
+                    contentPadding = PaddingValues(22.dp),
+                ) {
+                    if (next == null && duePendingDose == null) {
+                        Text(
+                            "No tienes recordatorios pendientes por ahora",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Tus medicamentos de hoy están al día.",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                            color = DispensaludColors.TextSecondary,
+                        )
+                    } else {
+                        val featuredDose = duePendingDose ?: requireNotNull(next)
+                        val featuredTreatment = treatmentMap[featuredDose.treatmentId]
+                        Text(
+                            text = featuredTreatment?.medicamento ?: "Medicamento programado",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 34.sp),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Hora: ${Formats.time(featuredDose.fechaHoraProgramada)}",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 32.sp),
+                            color = DispensaludColors.Primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (featuredTreatment != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Dosis: ${featuredTreatment.dosis}",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                            )
+                            Text(
+                                text = if (featuredTreatment.compartimento in 1..4) {
+                                    "Casilla ${featuredTreatment.compartimento} de 4"
+                                } else {
+                                    "Compartimento anterior ${featuredTreatment.compartimento} (reasignar a 1-4)"
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                                color = if (featuredTreatment.compartimento in 1..4) DispensaludColors.Primary else DispensaludColors.Warning,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (duePendingDose != null && doseActions != null) {
+                            Spacer(Modifier.height(16.dp))
+                            PrimaryButton(
+                                text = "Registrar toma",
+                                onClick = { recordingDose = duePendingDose to false },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                                icon = Icons.Outlined.CheckCircle,
+                            )
+                        }
+                    }
+                }
+
+                // 2. Maximum 3 Large Action Tiles: Mis medicamentos, Mi pastillero, Mis avisos
+                val unreadCount = data.alertasRecientes.count { !it.leida }
+                ElderQuickAccessSection(
+                    unreadAlerts = unreadCount,
+                    onMedicamentos = { onTreatments(data.patient.id) },
+                    onPastillero = { onDevice?.invoke() },
+                    onAvisos = onAlerts,
+                )
+
+                if (treatmentsState is UiState.Error) {
+                    ErrorState(treatmentsState.error, onRetryTreatments)
+                }
+
+                // 3. Secondary / Advanced Tools (closed initially)
+                DsCard(contentPadding = PaddingValues(18.dp)) {
+                    Text(
+                        "Opciones avanzadas",
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Historial de tomas, registro manual del día, pacientes y resumen informativo.",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                        color = DispensaludColors.TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton(
+                        text = if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas",
+                        onClick = onToggleAdvanced,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                        icon = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    )
+                    if (showAdvanced) {
+                        Spacer(Modifier.height(16.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (onHistory != null) {
+                                SecondaryButton(
+                                    text = "Ver historial de tomas",
+                                    onClick = onHistory,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                                    icon = Icons.Outlined.History,
                                 )
+                            }
+                            SecondaryButton(
+                                text = "Pacientes y personas",
+                                onClick = onPatients,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                                icon = Icons.Outlined.People,
+                            )
+                            if (onAccount != null) {
+                                SecondaryButton(
+                                    text = "Mi cuenta y perfil",
+                                    onClick = onAccount,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                                    icon = Icons.Outlined.PersonOutline,
+                                )
+                            }
+                            if (!demoMode && summary != null) {
+                                CareSummaryCard(data.patient.id, summaryState, summary::generate)
                             }
                         }
                     }
                 }
+
+                if (showAdvanced && data.dosisDelDia.isNotEmpty()) {
+                    SectionTitle("Tomas de hoy")
+                    data.dosisDelDia.forEach { dose ->
+                        key("elder-dose-${dose.id}") {
+                            DoseCard(dose, treatmentMap[dose.treatmentId], actions = doseActions)
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ElderQuickAccessSection(
+    unreadAlerts: Int,
+    onMedicamentos: () -> Unit,
+    onPastillero: () -> Unit,
+    onAvisos: () -> Unit,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val useTwoColumns = maxWidth >= 460.dp && fontScale < 1.25f
+        val avisosSubtitle = if (unreadAlerts > 0) "$unreadAlerts pendientes por revisar" else "Ver avisos y recordatorios"
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (useTwoColumns) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    ElderActionTile(
+                        title = "Mis medicamentos",
+                        subtitle = "Horarios y dosis",
+                        icon = Icons.Outlined.MedicalServices,
+                        onClick = onMedicamentos,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ElderActionTile(
+                        title = "Mi pastillero",
+                        subtitle = "Casillas 1 a 4",
+                        icon = Icons.Outlined.Medication,
+                        onClick = onPastillero,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                ElderActionTile(
+                    title = "Mis medicamentos",
+                    subtitle = "Consultar horarios y dosis",
+                    icon = Icons.Outlined.MedicalServices,
+                    onClick = onMedicamentos,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ElderActionTile(
+                    title = "Mi pastillero",
+                    subtitle = "Ver las 4 casillas y el equipo",
+                    icon = Icons.Outlined.Medication,
+                    onClick = onPastillero,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            ElderActionTile(
+                title = "Mis avisos",
+                subtitle = avisosSubtitle,
+                icon = Icons.Outlined.Notifications,
+                onClick = onAvisos,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ElderActionTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DsCard(
+        modifier = modifier.heightIn(min = 84.dp),
+        onClick = onClick,
+        borderColor = DispensaludColors.Primary.copy(alpha = 0.55f),
+        contentPadding = PaddingValues(18.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            GlowIcon(icon = icon, size = 54.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                    color = DispensaludColors.TextSecondary,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = DispensaludColors.Primary,
+                modifier = Modifier.size(28.dp),
+            )
         }
     }
 }

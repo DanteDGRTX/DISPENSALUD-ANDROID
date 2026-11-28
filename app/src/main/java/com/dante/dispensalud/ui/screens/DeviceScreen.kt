@@ -15,9 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -44,8 +46,10 @@ fun DeviceScreen(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val isElderUser = presentationProfile == PresentationProfile.USUARIO
-    val buttonHeight: Dp = if (isElderUser) 58.dp else 52.dp
+    val buttonHeight: Dp = if (isElderUser) 60.dp else 52.dp
     var showAdvanced by rememberSaveable(isElderUser) { mutableStateOf(!isElderUser) }
+    var showElderSetup by rememberSaveable(isElderUser) { mutableStateOf(false) }
+    var showElderLightsAndTests by rememberSaveable(isElderUser) { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var invitation by rememberSaveable { mutableStateOf("") }
 
@@ -61,30 +65,44 @@ fun DeviceScreen(
     val hasSelectedDevice = state.detail != null || state.control != null
     val hasAnyListedDevice = state.devices.length() > 0
 
+    if (isElderUser) {
+        ElderDeviceScreenContent(
+            model = model,
+            state = state,
+            buttonHeight = buttonHeight,
+            hasSelectedDevice = hasSelectedDevice,
+            hasAnyListedDevice = hasAnyListedDevice,
+            showSetup = showElderSetup,
+            onToggleSetup = { showElderSetup = !showElderSetup },
+            showLightsAndTests = showElderLightsAndTests,
+            onToggleLightsAndTests = { showElderLightsAndTests = !showElderLightsAndTests },
+            showAdvanced = showAdvanced,
+            onToggleAdvanced = { showAdvanced = !showAdvanced },
+            name = name,
+            onNameChange = { name = it },
+            invitation = invitation,
+            onInvitationChange = { invitation = it },
+        )
+        return
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(if (isElderUser) 20.dp else 18.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isElderUser) 18.dp else 14.dp),
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Mi pastillero", style = MaterialTheme.typography.headlineMedium)
         Text(
             "Cuatro casillas con sensores y recordatorios. Retiro manual, sin motor.",
-            style = if (isElderUser) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium,
         )
         Text(
             "La batería alimenta el equipo; su porcentaje no se mide. Un acceso no confirma una toma.",
             style = MaterialTheme.typography.bodySmall,
             color = DispensaludColors.TextSecondary,
         )
-        if (isElderUser) {
-            StatusBadge(
-                "Perfil Usuario · Vista simplificada con letra y botones grandes",
-                DispensaludColors.Primary,
-                Icons.Outlined.AccessibilityNew,
-            )
-        }
         if (state.busy || state.controlBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (state.message.isNotEmpty()) {
             Text(
@@ -151,7 +169,7 @@ fun DeviceScreen(
                 state = state,
                 control = control,
                 detail = detail,
-                isElderUser = isElderUser,
+                isElderUser = false,
                 buttonHeight = buttonHeight,
                 onSetLed = { slot, on -> model.setLed(slot, on) },
                 onRetryCommand = model::retryLastCommand,
@@ -159,179 +177,709 @@ fun DeviceScreen(
             )
         }
 
-        // Advanced & configuration section
-        if (isElderUser && (hasSelectedDevice || hasAnyListedDevice)) {
-            DsCard {
+        DsCard {
+            Text("Vincular o unirse a un pastillero", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Nombre de nuevo equipo") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { model.create(name) },
+                enabled = !state.busy && name.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+            ) {
+                Text("Vincular equipo")
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = invitation,
+                onValueChange = { invitation = it },
+                label = { Text("Invitación familiar") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { model.accept(invitation) },
+                enabled = !state.busy && invitation.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+            ) {
+                Text("Unirme a la familia")
+            }
+        }
+
+        if (control != null) {
+            DispenserTestAndDiagnosticsCard(
+                control = control,
+                busy = state.busy || state.controlBusy,
+                buttonHeight = buttonHeight,
+                onRequestStatus = model::requestStatus,
+                onRunLedTest = { model.runLedTest() },
+                onSetTestMode = { enabled -> model.setTestMode(enabled) },
+            )
+        }
+
+        detail?.let { d ->
+            DeviceAdvancedConfigurationSection(
+                detail = d,
+                busy = state.busy,
+                buttonHeight = buttonHeight,
+                onSaveSlots = model::saveSlots,
+                onSaveSchedule = model::saveSchedule,
+                onInvite = model::invite,
+                onRotate = model::rotate,
+                onRemoveMember = model::removeMember,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ElderDeviceScreenContent(
+    model: DeviceViewModel,
+    state: DeviceUiState,
+    buttonHeight: Dp,
+    hasSelectedDevice: Boolean,
+    hasAnyListedDevice: Boolean,
+    showSetup: Boolean,
+    onToggleSetup: () -> Unit,
+    showLightsAndTests: Boolean,
+    onToggleLightsAndTests: () -> Unit,
+    showAdvanced: Boolean,
+    onToggleAdvanced: () -> Unit,
+    name: String,
+    onNameChange: (String) -> Unit,
+    invitation: String,
+    onInvitationChange: (String) -> Unit,
+) {
+    val control = state.control
+    val detail = state.detail
+    val slotAssignments = remember(detail?.toString()) { parseSlotAssignments(detail) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Text("Mi pastillero", style = MaterialTheme.typography.headlineMedium)
+
+        if (state.busy || state.controlBusy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (state.message.isNotEmpty()) {
+            Text(
+                state.message,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        // Authorized one-time ESP32 credential must always remain visible when generated
+        if (state.credential.isNotEmpty()) {
+            DsCard(borderColor = DispensaludColors.Warning, contentPadding = PaddingValues(20.dp)) {
+                Text(
+                    "Configuración privada del ESP32. Conserva esta clave fuera de capturas públicas.",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(state.credential, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+
+        // Case 1: No linked device yet
+        if (!hasSelectedDevice && !hasAnyListedDevice) {
+            DsCard(contentPadding = PaddingValues(22.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Opciones avanzadas", style = MaterialTheme.typography.titleLarge)
+                    PillBoxImage(Modifier.width(76.dp).height(88.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "Modo de prueba, ajuste de stock, horarios, familia y vinculación técnica.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Tu pastillero aún no está vinculado",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Cuando tengas el equipo o una invitación familiar, pulsa el botón para configurarlo.",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 26.sp),
                             color = DispensaludColors.TextSecondary,
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                SecondaryButton(
-                    text = if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas",
-                    onClick = { showAdvanced = !showAdvanced },
+                Spacer(Modifier.height(16.dp))
+                PrimaryButton(
+                    text = if (showSetup) "Ocultar configuración" else "Configurar pastillero",
+                    onClick = onToggleSetup,
                     modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    icon = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
+                    icon = if (showSetup) Icons.Outlined.ExpandLess else Icons.Outlined.Settings,
                 )
             }
-        }
 
-        val showLinkingForms = !isElderUser || !hasSelectedDevice || showAdvanced
-        if (showLinkingForms) {
-            DsCard {
-                Text("Vincular o unirse a un pastillero", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre de nuevo equipo") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { model.create(name) },
-                    enabled = !state.busy && name.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                ) {
-                    Text("Vincular equipo")
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = invitation,
-                    onValueChange = { invitation = it },
-                    label = { Text("Invitación familiar") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { model.accept(invitation) },
-                    enabled = !state.busy && invitation.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                ) {
-                    Text("Unirme a la familia")
-                }
-            }
-        }
-
-        if (showAdvanced) {
-            if (control != null) {
-                DispenserTestAndDiagnosticsCard(
-                    control = control,
-                    busy = state.busy || state.controlBusy,
+            if (showSetup) {
+                DeviceLinkingFormCard(
+                    name = name,
+                    onNameChange = onNameChange,
+                    invitation = invitation,
+                    onInvitationChange = onInvitationChange,
+                    busy = state.busy,
                     buttonHeight = buttonHeight,
-                    onRequestStatus = model::requestStatus,
-                    onRunLedTest = { model.runLedTest() },
-                    onSetTestMode = { enabled -> model.setTestMode(enabled) },
+                    onCreate = { model.create(name) },
+                    onAccept = { model.accept(invitation) },
+                    onRefresh = model::refresh,
                 )
             }
+            return@Column
+        }
 
-            detail?.let { d ->
-                val edit = d.getString("role") != "viewer"
-                val slots = remember(d.toString()) { d.getJSONArray("slots").objects().map { JSONObject(it.toString()) } }
-                val treatments = d.getJSONArray("treatments").objects()
-                val legacyTreatments = treatments.filter { it.getInt("compartimento") !in 1..4 }
-                if (legacyTreatments.isNotEmpty()) {
-                    InfoBanner(
-                        title = "Tratamientos con numeración histórica (1 a 28)",
-                        text = "El pastillero físico tiene 4 casillas (1 a 4). Estos tratamientos conservan un compartimento histórico fuera de 1 a 4 y deben editarse en Tratamientos antes de asignarlos a una casilla física: " +
-                            legacyTreatments.joinToString { "${it.getString("medicamento")} (compartimento ${it.getInt("compartimento")})" },
-                        icon = Icons.Outlined.WarningAmber,
-                        color = DispensaludColors.Warning,
-                    )
-                }
-                if (d.getJSONArray("lowStock").length() > 0) {
-                    Text("Quedan pocas unidades. Revisa y repón las casillas " + d.getJSONArray("lowStock"))
-                }
-                Text("Asignación de casillas y reposición", style = MaterialTheme.typography.titleLarge)
-                slots.forEach { slot ->
-                    key(d.getString("id"), d.getLong("revision"), slot.getInt("slot")) {
-                        SlotEditor(
-                            slot = slot,
-                            treatments = treatments,
-                            patients = d.getJSONArray("patients").objects(),
-                            enabled = edit && !state.busy,
-                            canAssign = d.getString("role") == "owner",
+        // If devices are listed and none is selected yet (or multiple exist), allow selecting
+        if (hasAnyListedDevice && (!hasSelectedDevice || state.devices.length() > 1)) {
+            DsCard(contentPadding = PaddingValues(18.dp)) {
+                Text(
+                    "Elige tu pastillero",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(10.dp))
+                state.devices.objects().forEach { d ->
+                    val id = d.getString("id")
+                    val selected = detail?.optString("id") == id || control?.deviceId == id
+                    OutlinedButton(
+                        onClick = { model.select(id) },
+                        enabled = !state.busy && !state.controlBusy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight).padding(vertical = 4.dp),
+                    ) {
+                        val lowStockNotice = if (d.getJSONArray("lowStock").length() > 0) " · Reponer contenido" else ""
+                        val prefix = if (selected) "Activo: " else ""
+                        Text(
+                            prefix + d.getString("name") + lowStockNotice,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
                         )
                     }
                 }
-                if (edit) {
-                    Button(
-                        onClick = { model.saveSlots(JSONArray(slots)) },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+            }
+        }
+
+        // Case 2: Device selected -> Simple summary + 4 compartment cards + secondary sections
+        if (control != null || detail != null) {
+            val deviceName = control?.name ?: detail?.optString("name").orEmpty()
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val effectiveNow = if (control != null) {
+                maxOf(state.controlNowMs, control.effectiveServerNow(nowElapsed))
+            } else {
+                0L
+            }
+
+            // 1. Simple equipment summary card
+            DsCard(glow = true, contentPadding = PaddingValues(20.dp)) {
+                Text(
+                    text = deviceName,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp),
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (control != null) {
+                    val connStatus = state.visibleConnectionStatus(nowElapsed)
+                    val (badgeText, badgeColor, badgeIcon) = when (connStatus) {
+                        "online" -> Triple("En línea", DispensaludColors.Success, Icons.Outlined.Wifi)
+                        "stale" -> Triple("Estado sin actualizar", DispensaludColors.Warning, Icons.Outlined.SyncProblem)
+                        "unknown" -> Triple("Esperando primera conexión", DispensaludColors.Warning, Icons.AutoMirrored.Outlined.HelpOutline)
+                        else -> Triple("Sin conexión", DispensaludColors.Warning, Icons.Outlined.WifiOff)
+                    }
+                    StatusBadge(badgeText, badgeColor, badgeIcon)
+                    Spacer(Modifier.height(10.dp))
+                    val lastComm = control.connection.lastReportAt ?: control.connection.lastCommunicationAt
+                    Text(
+                        text = if (lastComm != null) {
+                            "Última actualización: ${Formats.dateTime(Instant.ofEpochMilli(lastComm))}"
+                        } else {
+                            "Última actualización: Aún sin conexión del pastillero"
+                        },
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 26.sp),
+                    )
+
+                    if (state.controlSyncStale) {
+                        val referenceTime = control.connection.lastReportAt ?: control.connection.lastCommunicationAt ?: control.serverNow
+                        Spacer(Modifier.height(10.dp))
+                        InfoBanner(
+                            title = "Conexión sin actualizar",
+                            text = "${state.controlSyncError.ifBlank { "No se pudo actualizar el estado del pastillero." }} Se conservan los últimos datos recibidos (${Formats.dateTime(Instant.ofEpochMilli(referenceTime))}).",
+                            icon = Icons.Outlined.SyncProblem,
+                            color = DispensaludColors.Warning,
+                        )
+                    } else if (connStatus == "offline") {
+                        Spacer(Modifier.height(10.dp))
+                        InfoBanner(
+                            title = "Pastillero desconectado",
+                            text = "El equipo no tiene comunicación reciente.",
+                            icon = Icons.Outlined.WifiOff,
+                            color = DispensaludColors.Warning,
+                        )
+                    }
+                } else if (detail != null) {
+                    Text(
+                        text = if (detail.isNull("lastSeen")) "Aún no conectado"
+                        else "Última actualización: " + Formats.dateTime(Instant.ofEpochMilli(detail.getLong("lastSeen"))),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                SecondaryButton(
+                    text = "Actualizar estado",
+                    onClick = { if (control != null) model.refreshControl() else model.refresh() },
+                    enabled = !state.busy && !state.controlBusy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                    icon = Icons.Outlined.Refresh,
+                )
+            }
+
+            // Command feedback / error / retry banner
+            DispenserCommandFeedbackAndRetry(
+                state = state,
+                isElderUser = true,
+                buttonHeight = buttonHeight,
+                onRetryCommand = model::retryLastCommand,
+                onDismissRetry = model::dismissRetryCommand,
+            )
+
+            // 2. Four simple, understandable compartment cards (1..4)
+            Text(
+                "Casillas de tu pastillero (1 a 4)",
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                fontWeight = FontWeight.Bold,
+            )
+            (1..4).forEach { slot ->
+                val index = slot - 1
+                val rep = control?.reported
+                val reportedLed = rep?.leds?.getOrNull(index)
+                val reportedSensor = rep?.sensors?.getOrNull(index)
+                val reminderActive = rep?.reminderActive?.getOrNull(index) == true
+                val desiredSlot = control?.desired?.get(slot)
+                val latestCommand = control?.commandForDesired(slot)
+                val desiredEffectiveStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
+                val assignmentText = slotAssignments[slot] ?: "Sin medicamento asignado"
+
+                DsCard(
+                    borderColor = when {
+                        reminderActive -> DispensaludColors.Warning
+                        reportedLed == true -> DispensaludColors.Success
+                        else -> DispensaludColors.Border
+                    },
+                    contentPadding = PaddingValues(20.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Guardar casillas y reposición")
+                        Text(
+                            text = "Casilla $slot",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        StatusBadge(
+                            text = when (reportedLed) {
+                                true -> "Luz encendida"
+                                false -> "Luz apagada"
+                                null -> "Sin reporte"
+                            },
+                            color = when (reportedLed) {
+                                true -> DispensaludColors.Success
+                                false -> DispensaludColors.TextSecondary
+                                null -> DispensaludColors.Warning
+                            },
+                            icon = Icons.Outlined.Lightbulb,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = assignmentText,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 27.sp),
+                    )
+                    if (reminderActive) {
+                        Spacer(Modifier.height(8.dp))
+                        StatusBadge(
+                            "Recordatorio de toma activo",
+                            DispensaludColors.Warning,
+                            Icons.Outlined.NotificationsActive,
+                        )
+                    }
+                    if (control != null) {
+                        Spacer(Modifier.height(8.dp))
+                        val requestedActionLabel = when {
+                            desiredSlot != null -> if (desiredSlot.on) "Encender luz" else "Apagar luz"
+                            latestCommand?.requestedLedOn != null -> if (latestCommand.requestedLedOn == true) "Encender luz" else "Apagar luz"
+                            else -> null
+                        }
+                        val requestedSummary = when {
+                            requestedActionLabel == null -> "Estado solicitado: Sin solicitud activa"
+                            desiredEffectiveStatus == "executed" -> "Estado solicitado: $requestedActionLabel (confirmada por el equipo)"
+                            desiredEffectiveStatus == "error" -> "Estado solicitado: $requestedActionLabel (no aplicada por el equipo)"
+                            desiredEffectiveStatus == "superseded" -> "Estado solicitado: $requestedActionLabel (reemplazada por orden más reciente)"
+                            desiredEffectiveStatus == "expired" -> "Estado solicitado: $requestedActionLabel (plazo de entrega vencido sin confirmación)"
+                            desiredEffectiveStatus == "received" -> "Estado solicitado: $requestedActionLabel (recibida por el equipo)"
+                            else -> "Estado solicitado: $requestedActionLabel (pendiente de confirmación)"
+                        }
+                        Text(
+                            text = requestedSummary,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 25.sp),
+                            color = DispensaludColors.TextSecondary,
+                        )
+                        Text(
+                            text = "Sensor: ${
+                                when (reportedSensor) {
+                                    true -> "Acceso detectado"
+                                    false -> "Cerrado"
+                                    null -> "Sin dato"
+                                }
+                            }",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                            color = if (reportedSensor == true) DispensaludColors.Primary else DispensaludColors.TextSecondary,
+                        )
                     }
                 }
-                if (edit) {
-                    slots.filter { !it.isNull("treatmentId") }.forEach { slot ->
-                        treatments.find { it.getString("id") == slot.getString("treatmentId") }?.let { t ->
-                            key(t.toString()) { ScheduleEditor(t, !state.busy, model::saveSchedule) }
+            }
+
+            // 3. Secondary section: Luces y pruebas del pastillero (closed by default)
+            DsCard(contentPadding = PaddingValues(20.dp)) {
+                Text(
+                    "Luces y pruebas del pastillero",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Encender o apagar cada luz, probar las 4 luces, modo de prueba y actividad de sensores.",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                    color = DispensaludColors.TextSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                SecondaryButton(
+                    text = if (showLightsAndTests) "Ocultar luces y pruebas" else "Abrir luces y pruebas",
+                    onClick = onToggleLightsAndTests,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                    icon = if (showLightsAndTests) Icons.Outlined.ExpandLess else Icons.Outlined.Lightbulb,
+                )
+                if (showLightsAndTests) {
+                    Spacer(Modifier.height(16.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        DispenserControlSection(
+                            state = state,
+                            control = control,
+                            detail = detail,
+                            isElderUser = true,
+                            buttonHeight = buttonHeight,
+                            onSetLed = { slot, on -> model.setLed(slot, on) },
+                            onRetryCommand = model::retryLastCommand,
+                            onDismissRetry = model::dismissRetryCommand,
+                        )
+                        if (control != null) {
+                            DispenserTestAndDiagnosticsCard(
+                                control = control,
+                                busy = state.busy || state.controlBusy,
+                                buttonHeight = buttonHeight,
+                                onRequestStatus = model::requestStatus,
+                                onRunLedTest = { model.runLedTest() },
+                                onSetTestMode = { enabled -> model.setTestMode(enabled) },
+                            )
                         }
                     }
                 }
-                if (d.getString("role") == "owner") {
-                    Text("Familia", style = MaterialTheme.typography.titleLarge)
-                    OutlinedButton(
-                        onClick = { model.invite("caregiver") },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    ) {
-                        Text("Invitar cuidador")
-                    }
-                    OutlinedButton(
-                        onClick = { model.invite("viewer") },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    ) {
-                        Text("Invitar usuario de consulta")
-                    }
-                    OutlinedButton(
-                        onClick = model::rotate,
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    ) {
-                        Text("Renovar clave del equipo")
-                    }
-                    val members = d.getJSONObject("members")
-                    members.keys().asSequence().filter { it != d.getString("ownerUid") }.forEach { uid ->
-                        Text("$uid · ${members.getString(uid)}")
-                        TextButton(onClick = { model.removeMember(uid) }, enabled = !state.busy) {
-                            Text("Retirar acceso")
-                        }
-                    }
-                }
-                Text("Actividad reciente del equipo", style = MaterialTheme.typography.titleLarge)
-                Text("Acceso detectado no equivale a una toma confirmada.")
-                d.getJSONArray("events").objects().forEach { event ->
-                    val observed = event.optLong("observedAt", 0)
-                    Text(
-                        if (observed > 0) "Observado (Perú): " + Formats.dateTime(Instant.ofEpochMilli(observed))
-                        else "Hora de observación desconocida",
-                    )
-                    val received = event.optLong("receivedAt", 0)
-                    if (received > 0) Text("Recibido (Perú): " + Formats.dateTime(Instant.ofEpochMilli(received)))
-                    Text(
-                        "Casilla " + event.getInt("slot") + " · " + when (event.getString("kind")) {
-                            "ACCESS" -> if (event.optBoolean("late")) "Acceso tardío detectado" else "Acceso detectado"
-                            "ALERT" -> "Recordatorio"
-                            "SILENCED" -> "Sonido silenciado"
-                            else -> "Sin acceso dentro del plazo"
-                        } + if (event.optBoolean("stockApplied")) " · Stock estimado actualizado" else "",
-                    )
-                    if (event.optBoolean("stockReviewRequired")) {
-                        Text("Revisa el saldo: este acceso no se descontó porque su hora o reposición requiere comprobación.")
-                    }
+            }
+        }
+
+        // 4. Secondary section: Configuración y opciones avanzadas (closed by default)
+        DsCard(contentPadding = PaddingValues(20.dp)) {
+            Text(
+                "Configuración y opciones avanzadas",
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Asignación de medicamentos a casillas, stock, horarios, familia, claves y vinculación.",
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                color = DispensaludColors.TextSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton(
+                text = if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas",
+                onClick = onToggleAdvanced,
+                modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                icon = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
+            )
+        }
+
+        if (showAdvanced) {
+            detail?.let { d ->
+                DeviceAdvancedConfigurationSection(
+                    detail = d,
+                    busy = state.busy,
+                    buttonHeight = buttonHeight,
+                    onSaveSlots = model::saveSlots,
+                    onSaveSchedule = model::saveSchedule,
+                    onInvite = model::invite,
+                    onRotate = model::rotate,
+                    onRemoveMember = model::removeMember,
+                )
+            }
+            DeviceLinkingFormCard(
+                name = name,
+                onNameChange = onNameChange,
+                invitation = invitation,
+                onInvitationChange = onInvitationChange,
+                busy = state.busy,
+                buttonHeight = buttonHeight,
+                onCreate = { model.create(name) },
+                onAccept = { model.accept(invitation) },
+                onRefresh = model::refresh,
+            )
+        }
+    }
+}
+
+private fun parseSlotAssignments(detail: JSONObject?): Map<Int, String> {
+    if (detail == null) return emptyMap()
+    val treatments = detail.getJSONArray("treatments").objects().associateBy { it.getString("id") }
+    val patients = detail.getJSONArray("patients").objects().associateBy { it.getString("id") }
+    return detail.getJSONArray("slots").objects().associate { s ->
+        val slotNum = s.getInt("slot")
+        val tId = if (s.isNull("treatmentId")) null else s.getString("treatmentId")
+        val t = tId?.let { treatments[it] }
+        val p = t?.let { patients[it.getString("patientId")] }
+        val label = if (t != null) {
+            "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
+        } else {
+            "Sin medicamento asignado"
+        }
+        slotNum to label
+    }
+}
+
+@Composable
+private fun DeviceLinkingFormCard(
+    name: String,
+    onNameChange: (String) -> Unit,
+    invitation: String,
+    onInvitationChange: (String) -> Unit,
+    busy: Boolean,
+    buttonHeight: Dp,
+    onCreate: () -> Unit,
+    onAccept: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    DsCard(contentPadding = PaddingValues(20.dp)) {
+        Text("Vincular o unirse a un pastillero", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text("Nombre de nuevo equipo") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = onCreate,
+            enabled = !busy && name.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Vincular equipo")
+        }
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = invitation,
+            onValueChange = onInvitationChange,
+            label = { Text("Invitación familiar") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onAccept,
+            enabled = !busy && invitation.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Unirme a la familia")
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onRefresh,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Actualizar")
+        }
+    }
+}
+
+@Composable
+private fun DeviceAdvancedConfigurationSection(
+    detail: JSONObject,
+    busy: Boolean,
+    buttonHeight: Dp,
+    onSaveSlots: (JSONArray) -> Unit,
+    onSaveSchedule: (JSONObject, String, Boolean) -> Unit,
+    onInvite: (String) -> Unit,
+    onRotate: () -> Unit,
+    onRemoveMember: (String) -> Unit,
+) {
+    val edit = detail.getString("role") != "viewer"
+    val slots = remember(detail.toString()) { detail.getJSONArray("slots").objects().map { JSONObject(it.toString()) } }
+    val treatments = detail.getJSONArray("treatments").objects()
+    val legacyTreatments = treatments.filter { it.getInt("compartimento") !in 1..4 }
+    if (legacyTreatments.isNotEmpty()) {
+        InfoBanner(
+            title = "Tratamientos con numeración histórica (1 a 28)",
+            text = "El pastillero físico tiene 4 casillas (1 a 4). Estos tratamientos conservan un compartimento histórico fuera de 1 a 4 y deben editarse en Tratamientos antes de asignarlos a una casilla física: " +
+                legacyTreatments.joinToString { "${it.getString("medicamento")} (compartimento ${it.getInt("compartimento")})" },
+            icon = Icons.Outlined.WarningAmber,
+            color = DispensaludColors.Warning,
+        )
+    }
+    if (detail.getJSONArray("lowStock").length() > 0) {
+        Text("Quedan pocas unidades. Revisa y repón las casillas " + detail.getJSONArray("lowStock"))
+    }
+    Text("Asignación de casillas y reposición", style = MaterialTheme.typography.titleLarge)
+    slots.forEach { slot ->
+        key(detail.getString("id"), detail.getLong("revision"), slot.getInt("slot")) {
+            SlotEditor(
+                slot = slot,
+                treatments = treatments,
+                patients = detail.getJSONArray("patients").objects(),
+                enabled = edit && !busy,
+                canAssign = detail.getString("role") == "owner",
+            )
+        }
+    }
+    if (edit) {
+        Button(
+            onClick = { onSaveSlots(JSONArray(slots)) },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Guardar casillas y reposición")
+        }
+    }
+    if (edit) {
+        slots.filter { !it.isNull("treatmentId") }.forEach { slot ->
+            treatments.find { it.getString("id") == slot.getString("treatmentId") }?.let { t ->
+                key(t.toString()) { ScheduleEditor(t, !busy, onSaveSchedule) }
+            }
+        }
+    }
+    if (detail.getString("role") == "owner") {
+        Text("Familia", style = MaterialTheme.typography.titleLarge)
+        OutlinedButton(
+            onClick = { onInvite("caregiver") },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Invitar cuidador")
+        }
+        OutlinedButton(
+            onClick = { onInvite("viewer") },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Invitar usuario de consulta")
+        }
+        OutlinedButton(
+            onClick = onRotate,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Text("Renovar clave del equipo")
+        }
+        val members = detail.getJSONObject("members")
+        members.keys().asSequence().filter { it != detail.getString("ownerUid") }.forEach { uid ->
+            Text("$uid · ${members.getString(uid)}")
+            TextButton(onClick = { onRemoveMember(uid) }, enabled = !busy) {
+                Text("Retirar acceso")
+            }
+        }
+    }
+    Text("Actividad reciente del equipo", style = MaterialTheme.typography.titleLarge)
+    Text("Acceso detectado no equivale a una toma confirmada.")
+    detail.getJSONArray("events").objects().forEach { event ->
+        val observed = event.optLong("observedAt", 0)
+        Text(
+            if (observed > 0) "Observado (Perú): " + Formats.dateTime(Instant.ofEpochMilli(observed))
+            else "Hora de observación desconocida",
+        )
+        val received = event.optLong("receivedAt", 0)
+        if (received > 0) Text("Recibido (Perú): " + Formats.dateTime(Instant.ofEpochMilli(received)))
+        Text(
+            "Casilla " + event.getInt("slot") + " · " + when (event.getString("kind")) {
+                "ACCESS" -> if (event.optBoolean("late")) "Acceso tardío detectado" else "Acceso detectado"
+                "ALERT" -> "Recordatorio"
+                "SILENCED" -> "Sonido silenciado"
+                else -> "Sin acceso dentro del plazo"
+            } + if (event.optBoolean("stockApplied")) " · Stock estimado actualizado" else "",
+        )
+        if (event.optBoolean("stockReviewRequired")) {
+            Text("Revisa el saldo: este acceso no se descontó porque su hora o reposición requiere comprobación.")
+        }
+    }
+}
+
+@Composable
+private fun DispenserCommandFeedbackAndRetry(
+    state: DeviceUiState,
+    isElderUser: Boolean,
+    buttonHeight: Dp,
+    onRetryCommand: () -> Unit,
+    onDismissRetry: () -> Unit,
+) {
+    if (state.controlMessage.isNotEmpty()) {
+        InfoBanner(
+            title = "Estado de la orden",
+            text = state.controlMessage,
+            icon = Icons.Outlined.Schedule,
+            color = DispensaludColors.Primary,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+
+    if (state.controlError.isNotEmpty()) {
+        DsCard(borderColor = DispensaludColors.Error) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+            ) {
+                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = DispensaludColors.Error)
+                Text(
+                    state.controlError,
+                    style = if (isElderUser) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                    color = DispensaludColors.TextPrimary,
+                )
+            }
+            val retryDraft = state.pendingRetryCommand
+            if (retryDraft != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Orden lista para reintentar sin duplicar: ${DispenserControlTexts.draftActionLabel(retryDraft)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(
+                    text = "Reintentar envío",
+                    onClick = onRetryCommand,
+                    enabled = !state.controlBusy && !state.busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                    icon = Icons.Outlined.Refresh,
+                )
+                TextButton(
+                    onClick = onDismissRetry,
+                    enabled = !state.controlBusy && !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Descartar reintento")
                 }
             }
         }

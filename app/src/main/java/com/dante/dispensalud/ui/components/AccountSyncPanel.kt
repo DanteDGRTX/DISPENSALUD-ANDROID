@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dante.dispensalud.domain.AppResult
+import com.dante.dispensalud.domain.auth.LocalPresentationProfile
+import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.domain.sync.*
 import com.dante.dispensalud.viewmodel.*
 import com.dante.dispensalud.domain.model.DoseOrigin
@@ -35,18 +37,26 @@ internal fun SyncState.visualState(): SyncVisualState = when {
 internal fun AccountSyncPanel(vm: AccountWorkspaceViewModel) {
     val state by vm.syncState.collectAsStateWithLifecycle()
     val operation by vm.syncOperationState.collectAsStateWithLifecycle()
+    val isElderUser = LocalPresentationProfile.current == PresentationProfile.USUARIO
     var details by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf(false) }
     val visual = state.visualState()
-    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick={ details = !details }, modifier=Modifier.weight(1f)) { SyncStatusBadge(visual) }
-            if(state.conflictCount > 0) TextButton(onClick={ review=true }) { Text("Revisar") }
-            else TextButton(onClick=vm::syncNow,enabled=state.status != SyncStatus.SYNCING) { Text("Actualizar") }
+    // En el perfil Usuario ocultamos la barra técnica superior cuando todo está sincronizado o en espera sin errores ni pendientes:
+    val hideNormalBarInElderMode = isElderUser && state.conflictCount == 0 && state.pendingCount == 0 &&
+        (visual == SyncVisualState.Synced || visual == SyncVisualState.Paused)
+    if (!hideNormalBarInElderMode) {
+        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(onClick={ details = !details }, modifier=Modifier.weight(1f)) { SyncStatusBadge(visual) }
+                if(state.conflictCount > 0) TextButton(onClick={ review=true }) { Text("Revisar") }
+                else if(!isElderUser || visual is SyncVisualState.SyncError) {
+                    TextButton(onClick=vm::syncNow,enabled=state.status != SyncStatus.SYNCING) { Text("Actualizar") }
+                }
+            }
+            if(state.pendingCount > 0 && visual !is SyncVisualState.PendingChanges)
+                Text("${state.pendingCount} cambios pendientes",style=MaterialTheme.typography.bodySmall)
+            if(details) SyncStatusBanner(visual,onRetry=vm::syncNow)
         }
-        if(state.pendingCount > 0 && visual !is SyncVisualState.PendingChanges)
-            Text("${state.pendingCount} cambios pendientes",style=MaterialTheme.typography.bodySmall)
-        if(details) SyncStatusBanner(visual,onRetry=vm::syncNow)
     }
     if(review) {
         var conflicts by remember { mutableStateOf<List<SyncConflict>?>(null) }

@@ -2,25 +2,43 @@ package com.dante.dispensalud.ui
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import com.dante.dispensalud.data.account.LocalTestAuth
 import com.dante.dispensalud.data.devices.DeviceFailure
 import com.dante.dispensalud.data.devices.DeviceGateway
 import com.dante.dispensalud.domain.auth.LocalPresentationProfile
 import com.dante.dispensalud.domain.auth.PresentationProfile
+import com.dante.dispensalud.domain.model.AlertType
+import com.dante.dispensalud.domain.model.AppAlert
+import com.dante.dispensalud.ui.screens.AlertsScreen
 import com.dante.dispensalud.ui.screens.DashboardScreen
 import com.dante.dispensalud.ui.screens.DeviceScreen
 import com.dante.dispensalud.ui.screens.TreatmentsScreen
 import com.dante.dispensalud.ui.theme.DispensaludTheme
+import com.dante.dispensalud.viewmodel.AlertsViewModel
 import com.dante.dispensalud.viewmodel.DashboardViewModel
 import com.dante.dispensalud.viewmodel.DeviceViewModel
 import com.dante.dispensalud.viewmodel.DeviceViewModelTest
@@ -144,7 +162,7 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Apagar luz casilla 1").performScrollTo().assertIsNotEnabled()
     }
 
-    @Test fun `perfil Usuario para adultos mayores destaca proximo recordatorio agrupa opciones avanzadas y soporta fontScale grande`() {
+    @Test fun `perfil Usuario para adultos mayores destaca proximo recordatorio tres accesos grandes agrupa opciones avanzadas y soporta fontScale 1_0 1_55 y 2_0`() {
         val clock = Clock.fixed(Fixtures.at(7, 30), Fixtures.zone)
         val patientsRepo = FakePatients()
         val treatmentsRepo = FakeTreatments().apply {
@@ -162,33 +180,213 @@ class DispenserControlAndElderProfileUiTest {
         val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
         val patientsVm = PatientsViewModel(patientsRepo)
         val treatmentsVm = TreatmentViewModel(treatmentsRepo)
+        var openedMedicamentos = 0
         var openedDevice = 0
+        var openedAvisos = 0
+        var openedHistory = 0
+        var openedPatients = 0
+        var scale by mutableFloatStateOf(1.0f)
 
-        val baseDensity = Density(density = 2.75f, fontScale = 1.55f)
         ui.setContent {
             CompositionLocalProvider(
                 LocalPresentationProfile provides PresentationProfile.USUARIO,
-                LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.55f),
+                LocalDensity provides Density(LocalDensity.current.density, fontScale = scale),
             ) {
                 DispensaludTheme {
                     DashboardScreen(
                         vm = dashboardVm,
                         patientsVM = patientsVm,
                         treatmentsVM = treatmentsVm,
-                        onPatients = {},
-                        onTreatments = {},
-                        onAlerts = {},
+                        onPatients = { openedPatients++ },
+                        onTreatments = { openedMedicamentos++ },
+                        onAlerts = { openedAvisos++ },
                         demoMode = false,
                         onDevice = { openedDevice++ },
+                        onHistory = { openedHistory++ },
                     )
                 }
             }
         }
-        ui.waitForIdle()
-        assertTrue(baseDensity.fontScale > 1.5f)
-        ui.onNodeWithText("Próximo recordatorio").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Abrir Mi pastillero").performScrollTo().assertIsEnabled().performClick()
+
+        // Comprueba en fontScale 1.0, 1.55 y 2.0 que el recordatorio y los 3 accesos grandes son visibles y accionables:
+        for (currentScale in listOf(1.0f, 1.55f, 2.0f)) {
+            ui.runOnIdle { scale = currentScale }
+            ui.waitForIdle()
+            ui.onNodeWithText("Próximo recordatorio").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Mis medicamentos").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Mi pastillero").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Mis avisos").performScrollTo().assertIsDisplayed()
+            // Sin estadísticas técnicas ni barra de progreso en la vista inicial:
+            ui.onNodeWithText("Progreso registrado hoy").assertDoesNotExist()
+            ui.onNodeWithText("Ver historial de tomas").assertDoesNotExist()
+        }
+
+        ui.onNodeWithText("Mis medicamentos").performScrollTo().performClick()
+        ui.onNodeWithText("Mi pastillero").performScrollTo().performClick()
+        ui.onNodeWithText("Mis avisos").performScrollTo().performClick()
+        assertEquals(1, openedMedicamentos)
         assertEquals(1, openedDevice)
+        assertEquals(1, openedAvisos)
+
+        // Las rutas secundarias (Historial, Pacientes) siguen accesibles al abrir Opciones avanzadas:
+        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Ver historial de tomas").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Pacientes y personas").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, openedHistory)
+        assertEquals(1, openedPatients)
+    }
+
+    @Test fun `barra inferior en perfil Usuario muestra exactamente 3 destinos legibles mientras Cuidador mantiene 4`() {
+        var profile by mutableStateOf(PresentationProfile.USUARIO)
+        ui.setContent {
+            CompositionLocalProvider(
+                LocalPresentationProfile provides profile,
+                LocalDensity provides Density(LocalDensity.current.density, fontScale = 2.0f),
+            ) {
+                DispensaludTheme {
+                    val nav = rememberNavController()
+                    val entry by nav.currentBackStackEntryAsState()
+                    Column {
+                        NavHost(nav, startDestination = HOME_ROUTE) {
+                            composable("home") { androidx.compose.material3.Text("Vista Inicio") }
+                            composable("device") { androidx.compose.material3.Text("Vista Pastillero") }
+                            composable("alerts") { androidx.compose.material3.Text("Vista Avisos") }
+                            composable("patients") { androidx.compose.material3.Text("Vista Pacientes") }
+                            composable("history") { androidx.compose.material3.Text("Vista Historial") }
+                        }
+                        DispensaludBottomBar(entry?.destination, nav::navigateToMainTab, profile = profile)
+                    }
+                }
+            }
+        }
+        ui.waitForIdle()
+        // En Usuario: exactamente 3 destinos (Inicio, Mi pastillero, Avisos), con altura mínima de 56dp incluso a fontScale 2.0:
+        ui.onNodeWithText("Inicio").assertIsDisplayed().assertIsSelected().assertHeightIsAtLeast(56.dp)
+        ui.onNodeWithText("Mi pastillero").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+        ui.onNodeWithText("Avisos").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+        ui.onNodeWithText("Pacientes").assertDoesNotExist()
+        ui.onNodeWithText("Historial").assertDoesNotExist()
+
+        ui.onNodeWithText("Mi pastillero").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Vista Pastillero").assertIsDisplayed()
+        ui.onNodeWithText("Mi pastillero").assertIsSelected()
+
+        ui.onNodeWithText("Avisos").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Vista Avisos").assertIsDisplayed()
+        ui.onNodeWithText("Avisos").assertIsSelected()
+
+        // Al cambiar a Cuidador se restauran los 4 destinos originales:
+        ui.runOnIdle { profile = PresentationProfile.CUIDADOR }
+        ui.waitForIdle()
+        ui.onNodeWithText("Pacientes").assertIsDisplayed()
+        ui.onNodeWithText("Historial").assertIsDisplayed()
+        ui.onNodeWithText("Alertas").assertIsDisplayed()
+    }
+
+    @Test fun `avisos en perfil Usuario muestra solo Pendientes y Todos inicialmente vacio simple y filtros detallados cerrados`() {
+        val fakeAlerts = FakeAlerts().apply {
+            source.result.value = com.dante.dispensalud.domain.AppResult.Success(
+                listOf(
+                    AppAlert("alert-read-1", Fixtures.patient.id, AlertType.BATERIA_BAJA, "Aviso antiguo ya leído", Fixtures.at(9), leida = true),
+                ),
+            )
+        }
+        val alertsVm = AlertsViewModel(fakeAlerts)
+        val patientsVm = PatientsViewModel(FakePatients())
+
+        ui.setContent {
+            CompositionLocalProvider(LocalPresentationProfile provides PresentationProfile.USUARIO) {
+                DispensaludTheme {
+                    AlertsScreen(alertsVm, patientsVm)
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        // Solo dos filtros principales visibles y vacío simple porque no hay pendientes:
+        ui.onNodeWithText("Pendientes").assertIsDisplayed()
+        ui.onNodeWithText("Todos").assertIsDisplayed()
+        ui.onNodeWithText("No tienes avisos pendientes").assertIsDisplayed()
+        // Los chips técnicos de tipos están ocultos inicialmente:
+        ui.onNodeWithText("Todos los tipos").assertDoesNotExist()
+        ui.onNodeWithText("Todos los pacientes").assertDoesNotExist()
+
+        // Al pulsar Todos se muestra el aviso leído:
+        ui.onNodeWithText("Todos").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Aviso antiguo ya leído").performScrollTo().assertIsDisplayed()
+
+        // Al abrir Filtrar y opciones aparecen los filtros detallados:
+        ui.onNodeWithText("Filtrar y opciones").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Todos los tipos").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `mi pastillero en perfil Usuario oculta formularios tecnicos sin equipo y separa luces y configuracion con equipo`() {
+        val deviceId = "a".repeat(24)
+        val auth = LocalTestAuth().apply { verify("elder-device-uid") }
+        var hasDevice = false
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, _, _ ->
+                when {
+                    path.isEmpty() -> if (!hasDevice) {
+                        JSONObject("{\"devices\":[]}")
+                    } else {
+                        JSONObject("{\"devices\":[{\"id\":\"$deviceId\",\"name\":\"Pastillero Dormitorio\",\"lowStock\":[]}]}")
+                    }
+                    path == "$deviceId/" -> DeviceViewModelTest.sampleDetailJson(deviceId)
+                    path == "$deviceId/control/" -> DeviceViewModelTest.sampleControlJson(deviceId)
+                    else -> error("Ruta no esperada: $path")
+                }
+            },
+        )
+
+        ui.setContent {
+            CompositionLocalProvider(LocalPresentationProfile provides PresentationProfile.USUARIO) {
+                DispensaludTheme {
+                    DeviceScreen(model = vm, presentationProfile = PresentationProfile.USUARIO)
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        // 1. Sin equipo vinculado: mensaje corto y botón Configurar pastillero; sin campos técnicos ni 4 casillas falsas:
+        ui.onNodeWithText("Tu pastillero aún no está vinculado").assertIsDisplayed()
+        ui.onNodeWithText("Configurar pastillero").assertIsDisplayed()
+        ui.onNodeWithText("Nombre de nuevo equipo").assertDoesNotExist()
+        ui.onNodeWithText("Casilla 1").assertDoesNotExist()
+        ui.onNodeWithText("Perfil Usuario · Vista simplificada", substring = true).assertDoesNotExist()
+
+        // Al pulsar Configurar pastillero se abre el formulario de vinculación:
+        ui.onNodeWithText("Configurar pastillero").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Nombre de nuevo equipo").performScrollTo().assertIsDisplayed()
+
+        // 2. Con equipo seleccionado: muestra resumen y las 4 tarjetas Casilla 1..4; luces y opciones avanzadas cerradas de entrada:
+        hasDevice = true
+        ui.runOnIdle { vm.select(deviceId) }
+        ui.waitForIdle()
+
+        for (slot in 1..4) {
+            ui.onNodeWithText("Casilla $slot").performScrollTo().assertIsDisplayed()
+        }
+        ui.onNodeWithText("Encender luz casilla 1").assertDoesNotExist()
+        ui.onNodeWithText("Guardar casillas y reposición").assertDoesNotExist()
+
+        // Al abrir Luces y pruebas aparecen los 4 controles individuales y modo de prueba:
+        ui.onNodeWithText("Abrir luces y pruebas").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Encender luz casilla 1").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Probar las 4 luces").performScrollTo().assertIsDisplayed()
+
+        // Al abrir Mostrar opciones avanzadas aparece la configuración de stock y familia:
+        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Guardar casillas y reposición").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `tratamiento historico con compartimento fuera de 1 a 4 se conserva sin truncar y pide reasignacion explicita`() {
