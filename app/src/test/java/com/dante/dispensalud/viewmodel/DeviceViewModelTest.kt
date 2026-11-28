@@ -49,9 +49,73 @@ class DeviceViewModelTest {
         assertNull(vm.state.value.detail);assertTrue(vm.state.value.message.isNotEmpty())
     }
 
+    @Test fun realContractCommandResponseWithoutRequestIdAndControlWithNonEmptyCommandsMapIdAndReceivedAt() {
+        val pendingResponse = JSONObject(
+            """
+            {
+             "command":{
+              "id":"11111111111111111111111111111111",
+              "deviceId":"aaaaaaaaaaaaaaaaaaaaaaaa",
+              "sequence":1,
+              "action":"SET_LED",
+              "slot":1,
+              "parameters":{"on":true,"durationMs":30000},
+              "requestedByUid":"uid-ficticio",
+              "createdAt":1795780000000,
+              "expiresAt":1795780045000,
+              "status":"pending",
+              "receivedAt":null,
+              "completedAt":null,
+              "resultCode":null,
+              "fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "sessionId":"cccccccccccccccc"
+             },
+             "duplicate":false
+            }
+            """.trimIndent(),
+        )
+        assertFalse(pendingResponse.getJSONObject("command").has("requestId"))
+        val (pendingCmd, duplicate) = DeviceContract.commandResponse(pendingResponse)
+        assertFalse(duplicate)
+        assertEquals("11111111111111111111111111111111", pendingCmd.id)
+        assertEquals("11111111111111111111111111111111", pendingCmd.requestId)
+        assertNull(pendingCmd.receivedAt)
+        assertNull(pendingCmd.completedAt)
+        assertNull(pendingCmd.resultCode)
+
+        val executedCmdJson = JSONObject(pendingResponse.getJSONObject("command").toString())
+            .put("status", "executed")
+            .put("receivedAt", 1795780002000L)
+            .put("completedAt", 1795780003000L)
+            .put("resultCode", "OK")
+        val controlJson = sampleControlJson(
+            deviceId = "a".repeat(24),
+            commands = org.json.JSONArray().put(executedCmdJson),
+        )
+        val parsedControl = DeviceContract.control(controlJson)
+        assertEquals(1, parsedControl.commands.size)
+        val historyCmd = parsedControl.commands.single()
+        assertEquals("11111111111111111111111111111111", historyCmd.id)
+        assertEquals("executed", historyCmd.status)
+        assertEquals(1795780002000L, historyCmd.receivedAt)
+        assertEquals(1795780003000L, historyCmd.completedAt)
+        assertEquals("OK", historyCmd.resultCode)
+        assertEquals("REPORTED_OUTPUT_NOT_PHYSICAL_PROOF", parsedControl.gpioFeedback)
+
+        // Verify accurate contract result code descriptions:
+        assertTrue(DispenserControlTexts.resultCodeDescription("OK").contains("Salida aplicada por el programa"))
+        assertTrue(DispenserControlTexts.resultCodeDescription("OK").contains("Luis"))
+        assertEquals("No se recibió confirmación dentro del plazo.", DispenserControlTexts.resultCodeDescription("NO_CONFIRMATION"))
+        assertTrue(DispenserControlTexts.resultCodeDescription("ACCESS_REVOKED").contains("solicitante"))
+        assertFalse(DispenserControlTexts.resultCodeDescription("ACCESS_REVOKED").contains("clave"))
+        assertTrue(DispenserControlTexts.resultCodeDescription("CONNECTION_RESET").contains("reinició o reconectó"))
+        assertTrue(DispenserControlTexts.resultCodeDescription("CONNECTION_RESET").contains("pruebas anteriores"))
+    }
+
     @Test fun controlLoadsFourSlotsAndSendsSetLedForEachCompartmentWithoutClaimingPhysicalSuccessOnPending() = runTest {
         val deviceId = "a".repeat(24)
         val postedBodies = mutableListOf<JSONObject>()
+        var seq = 1L
         val vm = vm(DeviceGateway { path, method, body ->
             when {
                 path.isEmpty() -> JSONObject("{\"devices\":[{\"id\":\"$deviceId\",\"name\":\"Pastillero Sala\",\"lowStock\":[]}]}")
@@ -65,8 +129,9 @@ class DeviceViewModelTest {
                     JSONObject().put("duplicate", false).put(
                         "command",
                         sampleCommandJson(
-                            id = "cmd-$slot-$on",
-                            requestId = req.getString("requestId"),
+                            id = req.getString("requestId"),
+                            deviceId = deviceId,
+                            sequence = seq++,
                             action = req.getString("action"),
                             slot = slot,
                             on = on,
@@ -88,6 +153,8 @@ class DeviceViewModelTest {
         assertEquals(listOf(false, true, false, false), control.reported?.leds)
         assertEquals(listOf(false, true, null, false), control.reported?.sensors)
         assertEquals(listOf(false, false, true, null), control.reported?.buttons)
+        assertEquals(1, control.commands.size)
+        assertEquals(1763850001000L, control.commands.first().receivedAt)
 
         for (slot in 1..4) {
             vm.setLed(slot, on = true)
@@ -100,7 +167,7 @@ class DeviceViewModelTest {
         assertEquals(8, requestIds.distinct().size)
         assertTrue(requestIds.all { it.matches(Regex("[a-f0-9]{32}")) })
         assertTrue(vm.state.value.controlMessage.contains("pendiente", ignoreCase = true))
-        assertFalse(vm.state.value.controlMessage.contains("Confirmada físicamente", ignoreCase = true))
+        assertFalse(vm.state.value.controlMessage.contains("Confirmada por el equipo", ignoreCase = true))
     }
 
     @Test fun failedCommandSubmissionPreservesSameRequestIdOnManualRetryAndSwitchingDeviceClearsPendingRetry() = runTest {
@@ -108,29 +175,32 @@ class DeviceViewModelTest {
         val deviceB = "b".repeat(24)
         var failPosts = true
         val postedBodies = mutableListOf<JSONObject>()
+        var latestCommandsForA = org.json.JSONArray()
         val vm = vm(DeviceGateway { path, method, body ->
             when {
                 path.isEmpty() -> JSONObject("{\"devices\":[]}")
                 path == "$deviceA/" -> sampleDetailJson(deviceA)
                 path == "$deviceB/" -> sampleDetailJson(deviceB)
-                path == "$deviceA/control/" -> sampleControlJson(deviceA)
+                path == "$deviceA/control/" -> sampleControlJson(deviceA, commands = latestCommandsForA)
                 path == "$deviceB/control/" -> sampleControlJson(deviceB)
                 path == "$deviceA/commands/" && method == "POST" -> {
                     val req = requireNotNull(body)
                     postedBodies += JSONObject(req.toString())
                     if (failPosts) throw DeviceFailure("Servicio temporalmente no disponible", 503)
-                    JSONObject().put("duplicate", true).put(
-                        "command",
-                        sampleCommandJson(
-                            id = "cmd-retry-1",
-                            requestId = req.getString("requestId"),
-                            action = req.getString("action"),
-                            slot = req.getInt("slot"),
-                            on = req.getJSONObject("parameters").getBoolean("on"),
-                            status = "executed",
-                            resultCode = "OK",
-                        ),
+                    val executed = sampleCommandJson(
+                        id = req.getString("requestId"),
+                        deviceId = deviceA,
+                        sequence = 10L,
+                        action = req.getString("action"),
+                        slot = req.getInt("slot"),
+                        on = req.getJSONObject("parameters").getBoolean("on"),
+                        status = "executed",
+                        receivedAt = 1763850007000L,
+                        completedAt = 1763850008000L,
+                        resultCode = "OK",
                     )
+                    latestCommandsForA = org.json.JSONArray().put(executed)
+                    JSONObject().put("duplicate", true).put("command", executed)
                 }
                 else -> error("Ruta no esperada: $method $path")
             }
@@ -148,7 +218,7 @@ class DeviceViewModelTest {
         assertEquals(firstRequestId, vm.state.value.pendingRetryCommand?.requestId)
         assertEquals("Servicio temporalmente no disponible", vm.state.value.controlError)
 
-        // Manual retry reuses the exact same requestId, action, slot, and parameters:
+        // Manual retry reuses the exact same requestId, action, slot, and parameters, and matches command.id:
         failPosts = false
         vm.retryLastCommand()
         runCurrent()
@@ -158,7 +228,11 @@ class DeviceViewModelTest {
         assertEquals("SET_LED", postedBodies[1].getString("action"))
         assertEquals(3, postedBodies[1].getInt("slot"))
         assertNull(vm.state.value.pendingRetryCommand)
-        assertTrue(vm.state.value.controlMessage.contains("confirmada físicamente", ignoreCase = true))
+        val commandsAfterRetry = requireNotNull(vm.state.value.control).commands
+        assertEquals(1, commandsAfterRetry.count { it.id == firstRequestId })
+        assertEquals(1763850007000L, commandsAfterRetry.first { it.id == firstRequestId }.receivedAt)
+        assertTrue(vm.state.value.controlMessage.contains("Confirmada por el equipo", ignoreCase = true))
+        assertTrue(vm.state.value.controlMessage.contains("salida aplicada por el programa", ignoreCase = true))
 
         // If another command fails and the user switches to deviceB, the pending retry is cleared and never auto-sent:
         failPosts = true
@@ -273,6 +347,7 @@ class DeviceViewModelTest {
             connectionStatus: String = "online",
             serverNow: Long = 1763850010000L,
             lastCommunicationAt: Long? = 1763850005000L,
+            commands: org.json.JSONArray? = null,
         ): JSONObject {
             val protocolValue = protocol?.toString() ?: "null"
             val lastCommValue = lastCommunicationAt?.toString() ?: "null"
@@ -281,6 +356,20 @@ class DeviceViewModelTest {
             } else {
                 """[]"""
             }
+            val commandsArray = commands ?: org.json.JSONArray().put(
+                sampleCommandJson(
+                    id = "22222222222222222222222222222222",
+                    deviceId = deviceId,
+                    sequence = 4L,
+                    action = "SET_LED",
+                    slot = 2,
+                    on = true,
+                    status = "executed",
+                    receivedAt = 1763850001000L,
+                    completedAt = 1763850002000L,
+                    resultCode = "OK",
+                ),
+            )
             return JSONObject(
                 """
                 {
@@ -306,8 +395,8 @@ class DeviceViewModelTest {
                     "ledOrigins": ["IDLE", "REMOTE", "IDLE", "IDLE"],
                     "testModeUntil": null,
                     "telemetryError": null,
-                    "bootId": "boot-01",
-                    "sessionId": "sess-01",
+                    "bootId": "0123456789abcdef",
+                    "sessionId": "cccccccccccccccc",
                     "reportSequence": 14,
                     "uptimeMs": 120000,
                     "receivedAt": 1763850005000
@@ -315,28 +404,31 @@ class DeviceViewModelTest {
                   "desired": {
                     "2": {
                       "on": true,
-                      "commandId": "cmd-existing-2",
+                      "commandId": "22222222222222222222222222222222",
                       "sequence": 4,
                       "requestedAt": 1763850000000,
                       "expiresAt": 1763850045000
                     }
                   },
-                  "commands": [],
+                  "lastSequence": 4,
+                  "commands": $commandsArray,
                   "hardwareEvents": [
                     {
-                      "id": "ev-1",
-                      "bootId": "boot-01",
+                      "id": "0123456789abcdef-7",
+                      "bootId": "0123456789abcdef",
                       "sequence": 7,
                       "kind": "BUTTON_PRESSED",
                       "slot": 1,
                       "value": true,
-                      "source": "BUTTON",
+                      "source": "BUTTON_TEST",
                       "observedAt": null,
                       "uptimeMs": 95000,
                       "receivedAt": 1763850004000
                     }
                   ],
-                  "pollAfterMs": 5000
+                  "pollAfterMs": 5000,
+                  "expectedLatencyMs": 25000,
+                  "gpioFeedback": "REPORTED_OUTPUT_NOT_PHYSICAL_PROOF"
                 }
                 """.trimIndent(),
             )
@@ -344,28 +436,31 @@ class DeviceViewModelTest {
 
         fun sampleCommandJson(
             id: String,
-            requestId: String,
+            deviceId: String = "a".repeat(24),
+            sequence: Long = 10L,
             action: String = "SET_LED",
             slot: Int? = 1,
             on: Boolean = true,
             status: String = "pending",
-            resultCode: String? = null,
-            resultMessage: String? = null,
+            receivedAt: Long? = if (status in setOf("received", "executed")) 1763850007000L else null,
+            completedAt: Long? = if (status in setOf("executed", "error", "expired", "superseded")) 1763850008000L else null,
+            resultCode: String? = if (status in setOf("received", "executed")) "OK" else null,
         ): JSONObject = JSONObject().apply {
             put("id", id)
-            put("requestId", requestId)
-            put("sequence", 10L)
+            put("deviceId", deviceId)
+            put("sequence", sequence)
             put("action", action)
             put("slot", slot ?: JSONObject.NULL)
             put("parameters", JSONObject().put("on", on).put("durationMs", 30000))
-            put("status", status)
+            put("requestedByUid", "device-account")
             put("createdAt", 1763850006000L)
             put("expiresAt", 1763850051000L)
-            put("acknowledgedAt", if (status in setOf("received", "executed")) 1763850007000L else JSONObject.NULL)
-            put("completedAt", if (status in setOf("executed", "error", "expired")) 1763850008000L else JSONObject.NULL)
-            put("deviceObservedAt", JSONObject.NULL)
+            put("status", status)
+            put("receivedAt", receivedAt ?: JSONObject.NULL)
+            put("completedAt", completedAt ?: JSONObject.NULL)
             put("resultCode", resultCode ?: JSONObject.NULL)
-            put("resultMessage", resultMessage ?: JSONObject.NULL)
+            put("fingerprint", "b".repeat(64))
+            put("sessionId", "cccccccccccccccc")
         }
     }
 }

@@ -529,7 +529,7 @@ private fun DispenserControlSection(
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
-            "El estado físico de cada luz solo se confirma cuando el pastillero responde.",
+            "El equipo informa la salida aplicada por su programa; la observación visual del LED físico corresponde a Luis.",
             style = MaterialTheme.typography.bodySmall,
             color = DispensaludColors.TextSecondary,
         )
@@ -655,16 +655,21 @@ private fun DispenserControlSection(
                         text = "${DispenserControlTexts.commandStatusLabel(latestCommand.status)} · ${DispenserControlTexts.commandActionLabel(latestCommand)}",
                         color = cmdColor,
                     )
-                    val codeDescription = DispenserControlTexts.resultCodeDescription(
-                        latestCommand.resultCode,
-                        latestCommand.resultMessage,
-                    )
+                    val codeDescription = DispenserControlTexts.resultCodeDescription(latestCommand.resultCode)
                     if (codeDescription.isNotBlank() && (latestCommand.status in setOf("error", "expired", "superseded") || latestCommand.resultCode != "OK")) {
                         Text(
                             codeDescription,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (latestCommand.status in setOf("error", "expired")) DispensaludColors.Error else DispensaludColors.TextSecondary,
                             modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    if (latestCommand.receivedAt != null) {
+                        Text(
+                            "Recibida por el equipo: ${Formats.dateTime(Instant.ofEpochMilli(latestCommand.receivedAt))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.TextSecondary,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }
@@ -715,7 +720,7 @@ private fun DispenserControlSection(
                         )
                         StatusBadge(DispenserControlTexts.commandStatusLabel(cmd.status), cmdColor)
                     }
-                    val detailText = DispenserControlTexts.resultCodeDescription(cmd.resultCode, cmd.resultMessage)
+                    val detailText = DispenserControlTexts.resultCodeDescription(cmd.resultCode)
                     if (detailText.isNotBlank()) {
                         Text(
                             detailText,
@@ -730,6 +735,13 @@ private fun DispenserControlSection(
                         color = DispensaludColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                    if (cmd.receivedAt != null) {
+                        Text(
+                            "Recibida por el equipo: ${Formats.dateTime(Instant.ofEpochMilli(cmd.receivedAt))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.TextSecondary,
+                        )
+                    }
                 }
             }
         }

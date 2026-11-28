@@ -50,7 +50,6 @@ data class DispenserDesiredSlot(
 
 data class DispenserCommand(
     val id: String,
-    val requestId: String,
     val sequence: Long,
     val action: String,
     val slot: Int?,
@@ -58,12 +57,17 @@ data class DispenserCommand(
     val status: String,
     val createdAt: Long,
     val expiresAt: Long,
-    val acknowledgedAt: Long?,
+    val receivedAt: Long?,
     val completedAt: Long?,
-    val deviceObservedAt: Long?,
     val resultCode: String?,
-    val resultMessage: String?,
+    val deviceId: String? = null,
+    val requestedByUid: String? = null,
+    val fingerprint: String? = null,
+    val sessionId: String? = null,
 ) {
+    /** En el contrato productivo (schema 2), el id de la orden es exactamente el requestId de 32 hex enviado al crearla. */
+    val requestId: String get() = id
+
     val requestedLedOn: Boolean?
         get() = if (action == "SET_LED" && parameters.has("on") && !parameters.isNull("on")) parameters.getBoolean("on") else null
 }
@@ -96,6 +100,9 @@ data class DispenserControl(
     val commands: List<DispenserCommand>,
     val hardwareEvents: List<DispenserHardwareEvent>,
     val pollAfterMs: Long,
+    val lastSequence: Long = 0L,
+    val expectedLatencyMs: Long = 25_000L,
+    val gpioFeedback: String = "REPORTED_OUTPUT_NOT_PHYSICAL_PROOF",
 ) {
     val canControlRole: Boolean get() = role in setOf("owner", "caregiver")
     val isProtocol2: Boolean get() = protocol == 2
@@ -123,7 +130,7 @@ data class DispenserControl(
         commands.firstOrNull { it.slot == slot && it.action == "SET_LED" }
 
     fun withUpdatedCommand(command: DispenserCommand): DispenserControl {
-        val updatedCommands = (listOf(command) + commands.filterNot { it.id == command.id || it.requestId == command.requestId })
+        val updatedCommands = (listOf(command) + commands.filterNot { it.id == command.id })
             .take(16)
         val updatedDesired = if (command.action == "SET_LED" && command.slot != null && command.requestedLedOn != null &&
             command.status in setOf("pending", "received", "executed")
@@ -255,9 +262,7 @@ object DeviceContract {
 
     fun parseCommand(cmd: JSONObject): DispenserCommand {
         val id = cmd.getString("id")
-        require(id.isNotBlank())
-        val requestId = cmd.getString("requestId")
-        require(requestId.matches(Regex("[a-f0-9]{32}")))
+        require(id.matches(Regex("[a-f0-9]{32}"))) { "Identificador de orden inválido" }
         val sequence = cmd.getLong("sequence")
         require(sequence >= 0)
         val action = cmd.getString("action")
@@ -271,9 +276,11 @@ object DeviceContract {
         val createdAt = cmd.getLong("createdAt")
         val expiresAt = cmd.getLong("expiresAt")
         require(createdAt > 0 && expiresAt >= createdAt)
+        val deviceId = cmd.optNullableString("deviceId")?.also {
+            require(it.matches(Regex("[a-f0-9]{24}")))
+        }
         return DispenserCommand(
             id = id,
-            requestId = requestId,
             sequence = sequence,
             action = action,
             slot = slot,
@@ -281,11 +288,13 @@ object DeviceContract {
             status = status,
             createdAt = createdAt,
             expiresAt = expiresAt,
-            acknowledgedAt = cmd.optNullableLong("acknowledgedAt"),
+            receivedAt = cmd.optNullableLong("receivedAt"),
             completedAt = cmd.optNullableLong("completedAt"),
-            deviceObservedAt = cmd.optNullableLong("deviceObservedAt"),
             resultCode = cmd.optNullableString("resultCode"),
-            resultMessage = cmd.optNullableString("resultMessage"),
+            deviceId = deviceId,
+            requestedByUid = cmd.optNullableString("requestedByUid"),
+            fingerprint = cmd.optNullableString("fingerprint"),
+            sessionId = cmd.optNullableString("sessionId"),
         )
     }
 
@@ -444,6 +453,11 @@ object DeviceContract {
 
         val pollAfterMs = result.getLong("pollAfterMs")
         require(pollAfterMs > 0)
+        val lastSequence = result.optLong("lastSequence", 0L)
+        require(lastSequence >= 0L)
+        val expectedLatencyMs = result.optLong("expectedLatencyMs", 25_000L)
+        require(expectedLatencyMs > 0L)
+        val gpioFeedback = result.optString("gpioFeedback", "REPORTED_OUTPUT_NOT_PHYSICAL_PROOF")
 
         return DispenserControl(
             schema = schema,
@@ -460,6 +474,9 @@ object DeviceContract {
             commands = commands,
             hardwareEvents = hardwareEvents,
             pollAfterMs = pollAfterMs,
+            lastSequence = lastSequence,
+            expectedLatencyMs = expectedLatencyMs,
+            gpioFeedback = gpioFeedback,
         )
     }
 }

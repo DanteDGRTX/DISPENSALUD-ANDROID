@@ -40,7 +40,7 @@ object DispenserControlTexts {
     fun commandStatusLabel(status: String): String = when (status) {
         "pending" -> "Orden pendiente"
         "received" -> "Recibida por el equipo"
-        "executed" -> "Confirmada físicamente"
+        "executed" -> "Confirmada por el equipo"
         "error" -> "Orden fallida"
         "expired" -> "Orden vencida"
         "superseded" -> "Reemplazada"
@@ -76,38 +76,38 @@ object DispenserControlTexts {
         else -> "Orden al pastillero"
     }
 
-    fun resultCodeDescription(code: String?, fallbackMessage: String? = null): String = when (code) {
-        null, "" -> fallbackMessage?.takeIf { it.isNotBlank() }.orEmpty()
-        "OK" -> "Confirmada físicamente por el pastillero."
+    fun resultCodeDescription(code: String?): String = when (code) {
+        null, "" -> ""
+        "OK" -> "Salida aplicada por el programa del equipo (la observación visual del LED físico corresponde a Luis)."
         "REMINDER_ACTIVE" -> "Hay un recordatorio de toma activo en esa casilla. Atiende primero el recordatorio."
         "TEST_MODE_ACTIVE" -> "El modo de prueba está activo y bloquea el control individual de casillas."
-        "EXPIRED" -> "La orden venció antes de que el pastillero pudiera confirmarla."
-        "STALE_SEQUENCE" -> "El pastillero ignoró la orden porque ya procesó una orden más reciente."
-        "STORAGE_ERROR" -> "El pastillero reportó un problema en su memoria interna."
-        "INVALID_COMMAND" -> "El pastillero rechazó la orden por parámetros no válidos."
-        "CLOCK_UNTRUSTED" -> "El reloj del pastillero aún no está sincronizado para validar la orden."
-        "NO_CONFIRMATION" -> "El pastillero recibió la orden pero no confirmó su ejecución a tiempo."
+        "EXPIRED" -> "La orden venció antes de aplicarse en el equipo."
+        "STALE_SEQUENCE" -> "El equipo ignoró la orden porque ya procesó una orden más reciente."
+        "STORAGE_ERROR" -> "El equipo reportó un problema en su memoria interna."
+        "INVALID_COMMAND" -> "El equipo rechazó la orden por parámetros no válidos."
+        "CLOCK_UNTRUSTED" -> "El reloj del equipo aún no está sincronizado para validar la orden."
+        "NO_CONFIRMATION" -> "No se recibió confirmación dentro del plazo."
         "NEWER_COMMAND" -> "Otra orden más reciente reemplazó esta solicitud."
-        "CONNECTION_RESET" -> "El pastillero se reinició antes de confirmar la orden."
-        "ACCESS_REVOKED" -> "La clave del pastillero fue renovada o revocada antes de completar la orden."
-        else -> fallbackMessage?.takeIf { it.isNotBlank() } ?: "El pastillero reportó un aviso al procesar la orden."
+        "CONNECTION_RESET" -> "El equipo se reinició o reconectó en una nueva sesión y se cancelaron las órdenes o pruebas anteriores."
+        "ACCESS_REVOKED" -> "Se retiró el permiso de control al solicitante antes de completar la orden."
+        else -> "El equipo informó un aviso al procesar la orden."
     }
 
     fun commandFeedbackMessage(command: DispenserCommand, duplicate: Boolean): String = when (command.status) {
         "pending" -> if (duplicate) {
-            "Orden ya registrada (sin duplicar): esperando confirmación física del pastillero."
+            "Orden ya registrada (sin duplicar): esperando confirmación del equipo."
         } else {
-            "Orden registrada (pendiente): esperando confirmación física del pastillero."
+            "Orden registrada (pendiente): esperando confirmación del equipo."
         }
-        "received" -> "Orden recibida por el pastillero: esperando confirmación física."
-        "executed" -> "Orden confirmada físicamente por el pastillero."
+        "received" -> "Orden recibida por el equipo: pendiente de aplicar la salida en el programa."
+        "executed" -> "Confirmada por el equipo: salida aplicada por el programa. La observación del LED físico corresponde a Luis."
         "error" -> {
-            val detail = resultCodeDescription(command.resultCode, command.resultMessage)
-            if (detail.isNotBlank()) "Orden fallida: $detail" else "Orden fallida: el pastillero no pudo aplicarla."
+            val detail = resultCodeDescription(command.resultCode)
+            if (detail.isNotBlank()) "Orden fallida: $detail" else "Orden fallida: el equipo no pudo aplicarla."
         }
         "expired" -> {
-            val detail = resultCodeDescription(command.resultCode, command.resultMessage)
-            if (detail.isNotBlank()) "Orden vencida: $detail" else "Orden vencida sin confirmación física del pastillero."
+            val detail = resultCodeDescription(command.resultCode)
+            if (detail.isNotBlank()) "Orden vencida: $detail" else "Orden vencida: No se recibió confirmación dentro del plazo."
         }
         "superseded" -> "Orden reemplazada por una solicitud más reciente."
         else -> "Orden procesada."
@@ -144,13 +144,14 @@ object DispenserControlTexts {
     }
 
     fun hardwareEventSourceLabel(source: String): String = when (source.uppercase()) {
-        "BUTTON" -> "Botón físico"
-        "SENSOR" -> "Sensor de casilla"
-        "REMOTE" -> "Orden desde la app"
+        "IDLE" -> "Estado en reposo"
         "REMINDER" -> "Recordatorio programado"
+        "REMOTE" -> "Orden desde la app"
         "TEST" -> "Modo de prueba"
         "BUTTON_TEST" -> "Prueba con botón físico"
-        "SAFETY" -> "Apagado de seguridad"
+        "SAFETY" -> "Apagado automático de seguridad"
+        "BUTTON" -> "Botón físico"
+        "SENSOR" -> "Sensor de casilla"
         "SYSTEM", "BOOT", "FIRMWARE" -> "Sistema del pastillero"
         else -> "Pastillero"
     }
@@ -250,7 +251,11 @@ class DeviceViewModel @Inject constructor(
         try {
             val raw = request("$id/control/")
             val parsed = DeviceContract.control(raw)
-            val merged = if (preserveCommand != null) parsed.withUpdatedCommand(preserveCommand) else parsed
+            val merged = if (preserveCommand != null && parsed.commands.none { it.id == preserveCommand.id }) {
+                parsed.withUpdatedCommand(preserveCommand)
+            } else {
+                parsed
+            }
             if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
                 mutable.update { it.copy(control = merged, controlError = "") }
             }

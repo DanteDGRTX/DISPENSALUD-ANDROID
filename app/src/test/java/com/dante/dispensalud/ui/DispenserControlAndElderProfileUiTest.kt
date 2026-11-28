@@ -69,8 +69,8 @@ class DispenserControlAndElderProfileUiTest {
                         JSONObject().put("duplicate", false).put(
                             "command",
                             DeviceViewModelTest.sampleCommandJson(
-                                id = "cmd-ui-1",
-                                requestId = req.getString("requestId"),
+                                id = req.getString("requestId"),
+                                deviceId = deviceId,
                                 slot = req.getInt("slot"),
                                 on = req.getJSONObject("parameters").getBoolean("on"),
                                 status = "pending",
@@ -111,7 +111,8 @@ class DispenserControlAndElderProfileUiTest {
         ui.waitForIdle()
         assertEquals(2, sentRequestIds.size)
         assertEquals(sentRequestIds[0], sentRequestIds[1])
-        ui.onNodeWithText("Orden registrada (pendiente): esperando confirmación física del pastillero.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Orden registrada (pendiente): esperando confirmación del equipo.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Confirmada por el equipo · Encender luz de casilla 2").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `equipo con protocol null o rol viewer deshabilita controles y muestra aviso claro`() {
