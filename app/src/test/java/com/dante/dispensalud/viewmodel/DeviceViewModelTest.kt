@@ -18,8 +18,9 @@ class DeviceViewModelTest {
     @get:Rule val main=MainDispatcherRule()
     private val store=ViewModelStore()
     private val auth=LocalTestAuth().apply { verify("device-account") }
+    private var elapsedMs = 1_000L
     private fun vm(gateway:DeviceGateway):DeviceViewModel=ViewModelProvider(store,object:ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>)=DeviceViewModel(auth,gateway) as T
+        @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>)=DeviceViewModel(auth,gateway) { elapsedMs } as T
     })[DeviceViewModel::class.java]
     @After fun clear() { store.clear() }
     @Test fun creationSecretSurvivesFailureOfTheFollowingDetailRequest()=runTest {
@@ -313,6 +314,159 @@ class DeviceViewModelTest {
         assertEquals(2, controlCalls)
     }
 
+    @Test fun terminalCommandsStayTerminalAfterExpiresAtWhilePendingExpiresByDeliveryDeadline() {
+        val deviceId = "a".repeat(24)
+        val serverNow = 1763850100000L // past expiresAt (1763850051000L) for all commands below
+        val cmdExecuted = sampleCommandJson(
+            id = "11111111111111111111111111111111",
+            deviceId = deviceId,
+            sequence = 1L,
+            slot = 1,
+            on = true,
+            status = "executed",
+            receivedAt = 1763850007000L,
+            completedAt = 1763850008000L,
+            resultCode = "OK",
+        )
+        val cmdError = sampleCommandJson(
+            id = "22222222222222222222222222222222",
+            deviceId = deviceId,
+            sequence = 2L,
+            slot = 2,
+            on = true,
+            status = "error",
+            receivedAt = 1763850007000L,
+            completedAt = 1763850008000L,
+            resultCode = "REMINDER_ACTIVE",
+        )
+        val cmdSuperseded = sampleCommandJson(
+            id = "33333333333333333333333333333333",
+            deviceId = deviceId,
+            sequence = 3L,
+            slot = 3,
+            on = true,
+            status = "superseded",
+            completedAt = 1763850009000L,
+            resultCode = "NEWER_COMMAND",
+        )
+        val cmdPendingPastDeadline = sampleCommandJson(
+            id = "44444444444444444444444444444444",
+            deviceId = deviceId,
+            sequence = 4L,
+            slot = 4,
+            on = true,
+            status = "pending",
+            receivedAt = null,
+            completedAt = null,
+            resultCode = null,
+        )
+        val controlJson = sampleControlJson(
+            deviceId = deviceId,
+            serverNow = serverNow,
+            lastCommunicationAt = serverNow - 5_000L,
+            commands = org.json.JSONArray()
+                .put(cmdExecuted)
+                .put(cmdError)
+                .put(cmdSuperseded)
+                .put(cmdPendingPastDeadline),
+        ).apply {
+            put(
+                "desired",
+                JSONObject()
+                    .put("1", JSONObject().put("on", true).put("commandId", "11111111111111111111111111111111").put("sequence", 1).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L))
+                    .put("2", JSONObject().put("on", true).put("commandId", "22222222222222222222222222222222").put("sequence", 2).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L))
+                    .put("3", JSONObject().put("on", true).put("commandId", "33333333333333333333333333333333").put("sequence", 3).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L))
+                    .put("4", JSONObject().put("on", true).put("commandId", "44444444444444444444444444444444").put("sequence", 4).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L)),
+            )
+        }
+        val control = DeviceContract.control(controlJson)
+        assertEquals("executed", control.desiredSlotEffectiveStatus(1, serverNow))
+        assertEquals("error", control.desiredSlotEffectiveStatus(2, serverNow))
+        assertEquals("superseded", control.desiredSlotEffectiveStatus(3, serverNow))
+        assertEquals("expired", control.desiredSlotEffectiveStatus(4, serverNow))
+        assertEquals("NO_CONFIRMATION", control.commandForDesired(4)?.effectiveResultCode(serverNow))
+    }
+
+    @Test fun unknownConnectionPreservesUnknownStatusWithLegacyLastCommunicationAtAndUsesLastReportAtForStaleness() {
+        val deviceId = "a".repeat(24)
+        val serverNow = 1763850100000L
+        val legacyUnknownJson = sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "unknown",
+            serverNow = serverNow,
+            lastCommunicationAt = serverNow - 10_000L,
+            lastReportAt = null,
+        )
+        val unknownControl = DeviceContract.control(legacyUnknownJson)
+        assertEquals("unknown", unknownControl.effectiveConnectionStatus)
+        assertEquals(serverNow - 10_000L, unknownControl.connection.lastCommunicationAt)
+        assertNull(unknownControl.connection.lastReportAt)
+
+        // When status is online, staleness uses lastReportAt (not lastCommunicationAt):
+        val staleReportJson = sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "online",
+            serverNow = serverNow,
+            lastCommunicationAt = serverNow - 2_000L,
+            lastReportAt = serverNow - 95_000L, // > 90000 staleAfterMs
+        )
+        val staleControl = DeviceContract.control(staleReportJson)
+        assertEquals("offline", staleControl.effectiveConnectionStatus)
+    }
+
+    @Test fun pollingFailureAndMonotonicElapsedTimeDoNotLeaveOnlineForeverWhileCommandFailureKeepsConnectionOnline() = runTest {
+        val deviceId = "e".repeat(24)
+        var failControlPoll = false
+        var failCommandPost = true
+        val serverNow = 1763850010000L
+        val lastReportAt = 1763850005000L
+        val vm = vm(DeviceGateway { path, method, _ ->
+            when {
+                path.isEmpty() -> JSONObject("{\"devices\":[]}")
+                path == "$deviceId/" -> sampleDetailJson(deviceId)
+                path == "$deviceId/control/" -> {
+                    if (failControlPoll) throw DeviceFailure("Sin conexión con el servidor", 503)
+                    sampleControlJson(deviceId, serverNow = serverNow, lastCommunicationAt = lastReportAt, lastReportAt = lastReportAt)
+                }
+                path == "$deviceId/commands/" && method == "POST" -> {
+                    if (failCommandPost) throw DeviceFailure("Fallo al registrar orden", 503)
+                    JSONObject()
+                }
+                else -> error("Ruta no esperada: $path")
+            }
+        })
+        runCurrent()
+        vm.select(deviceId)
+        runCurrent()
+        assertEquals("online", vm.state.value.visibleConnectionStatus)
+        assertFalse(vm.state.value.controlSyncStale)
+
+        // 1. A command error does NOT mark the connection as stale or offline:
+        vm.setLed(1, true)
+        runCurrent()
+        assertEquals("Fallo al registrar orden", vm.state.value.controlError)
+        assertFalse(vm.state.value.controlSyncStale)
+        assertEquals("online", vm.state.value.visibleConnectionStatus)
+
+        // 2. When polling fails, last data and dates are preserved, but connection status is no longer "online":
+        failControlPoll = true
+        elapsedMs += 6_000L
+        vm.setControlPolling(true)
+        advanceTimeBy(5_100)
+        runCurrent()
+        assertTrue(vm.state.value.controlSyncStale)
+        assertNotNull(vm.state.value.control)
+        assertEquals(lastReportAt, vm.state.value.control?.connection?.lastReportAt)
+        assertEquals("stale", vm.state.value.visibleConnectionStatus)
+
+        // 3. When monotonic elapsed time advances past staleAfterMs (90_000 ms), connection ages to "offline":
+        elapsedMs += 90_000L
+        advanceTimeBy(5_100)
+        runCurrent()
+        assertEquals("offline", vm.state.value.visibleConnectionStatus(elapsedMs))
+        vm.setControlPolling(false)
+    }
+
     companion object {
         fun sampleDetailJson(deviceId: String, role: String = "owner"): JSONObject = JSONObject(
             """
@@ -347,10 +501,12 @@ class DeviceViewModelTest {
             connectionStatus: String = "online",
             serverNow: Long = 1763850010000L,
             lastCommunicationAt: Long? = 1763850005000L,
+            lastReportAt: Long? = lastCommunicationAt,
             commands: org.json.JSONArray? = null,
         ): JSONObject {
             val protocolValue = protocol?.toString() ?: "null"
             val lastCommValue = lastCommunicationAt?.toString() ?: "null"
+            val lastReportValue = lastReportAt?.toString() ?: "null"
             val capabilities = if (protocol == 2) {
                 """["SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "HARDWARE_EVENTS"]"""
             } else {
@@ -381,7 +537,7 @@ class DeviceViewModelTest {
                   "connection": {
                     "status": "$connectionStatus",
                     "lastCommunicationAt": $lastCommValue,
-                    "lastReportAt": $lastCommValue,
+                    "lastReportAt": $lastReportValue,
                     "staleAfterMs": 90000
                   },
                   "protocol": $protocolValue,

@@ -218,4 +218,95 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Compartimento anterior 24: requiere reasignación a casilla 1 a 4").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Reasignar a casilla 1 a 4").performScrollTo().assertIsDisplayed()
     }
+
+    @Test fun `ordenes terminales no pasan a vencidas tras expiresAt conexion unknown con lastCommunicationAt se conserva y fallo de polling no deja En linea`() {
+        val deviceId = "f".repeat(24)
+        val auth = LocalTestAuth().apply { verify("ui-edge-cases-uid") }
+        val serverNow = 1763850100000L // posterior a expiresAt (1763850051000L)
+        var failControlRefresh = false
+        var currentStatus = "unknown"
+        var currentLastReportAt: Long? = null
+
+        val cmdExecuted = DeviceViewModelTest.sampleCommandJson(
+            id = "11111111111111111111111111111111",
+            deviceId = deviceId,
+            sequence = 1L,
+            slot = 1,
+            on = true,
+            status = "executed",
+            receivedAt = 1763850007000L,
+            completedAt = 1763850008000L,
+            resultCode = "OK",
+        )
+        val cmdError = DeviceViewModelTest.sampleCommandJson(
+            id = "22222222222222222222222222222222",
+            deviceId = deviceId,
+            sequence = 2L,
+            slot = 2,
+            on = true,
+            status = "error",
+            receivedAt = 1763850007000L,
+            completedAt = 1763850008000L,
+            resultCode = "REMINDER_ACTIVE",
+        )
+
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, _, _ ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[]}")
+                    path == "$deviceId/" -> DeviceViewModelTest.sampleDetailJson(deviceId)
+                    path == "$deviceId/control/" -> {
+                        if (failControlRefresh) throw DeviceFailure("Fallo de red al actualizar control", 503)
+                        DeviceViewModelTest.sampleControlJson(
+                            deviceId = deviceId,
+                            connectionStatus = currentStatus,
+                            serverNow = serverNow,
+                            lastCommunicationAt = serverNow - 15_000L,
+                            lastReportAt = currentLastReportAt,
+                            commands = org.json.JSONArray().put(cmdExecuted).put(cmdError),
+                        ).apply {
+                            put(
+                                "desired",
+                                JSONObject()
+                                    .put("1", JSONObject().put("on", true).put("commandId", "11111111111111111111111111111111").put("sequence", 1).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L))
+                                    .put("2", JSONObject().put("on", true).put("commandId", "22222222222222222222222222222222").put("sequence", 2).put("requestedAt", 1763850006000L).put("expiresAt", 1763850051000L)),
+                            )
+                        }
+                    }
+                    else -> error("Ruta no esperada: $path")
+                }
+            },
+        )
+
+        ui.setContent {
+            DispensaludTheme {
+                DeviceScreen(model = vm, presentationProfile = PresentationProfile.CUIDADOR)
+            }
+        }
+        ui.runOnIdle { vm.select(deviceId) }
+        ui.waitForIdle()
+
+        // 1. connection.status == "unknown" con lastCommunicationAt de firmware antiguo sigue mostrando Esperando primera conexión:
+        ui.onNodeWithText("Esperando primera conexión").performScrollTo().assertIsDisplayed()
+
+        // 2. Aunque serverNow > expiresAt, las órdenes executed y error conservan su estado terminal en cada casilla:
+        ui.onNodeWithText("Estado solicitado: Encender luz (confirmada por el equipo)").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Estado solicitado: Encender luz (no aplicada por el equipo)").performScrollTo().assertIsDisplayed()
+
+        // 3. Cuando pasa a online y luego falla el polling/refresh de control, el badge pasa a Estado sin actualizar conservando los últimos datos:
+        currentStatus = "online"
+        currentLastReportAt = serverNow - 5_000L
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+        ui.onNodeWithText("En línea").performScrollTo().assertIsDisplayed()
+
+        failControlRefresh = true
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+        ui.onNodeWithText("Estado sin actualizar").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Conexión sin actualizar").performScrollTo().assertIsDisplayed()
+        // Y los últimos datos de las casillas se conservan:
+        ui.onNodeWithText("Estado solicitado: Encender luz (confirmada por el equipo)").performScrollTo().assertIsDisplayed()
+    }
 }

@@ -1,5 +1,6 @@
 package com.dante.dispensalud.viewmodel
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dante.dispensalud.data.devices.DeviceContract
@@ -33,8 +34,28 @@ data class DeviceUiState(
     val controlBusy: Boolean = false,
     val controlMessage: String = "",
     val controlError: String = "",
+    val controlSyncStale: Boolean = false,
+    val controlSyncError: String = "",
+    val controlNowMs: Long = 0L,
     val pendingRetryCommand: DispenserCommandDraft? = null,
-)
+) {
+    /**
+     * Estado de conexión visible para la UI:
+     * - Si el último polling de control falló teniendo datos previos (controlSyncStale), no mantiene
+     *   "online" con un serverNow congelado: devuelve "stale" (o "unknown" si aún no hubo primer reporte),
+     *   preservando los últimos datos y su fecha.
+     * - Un error al enviar un comando (controlError) NO altera este estado de conexión.
+     */
+    val visibleConnectionStatus: String
+        get() = visibleConnectionStatus(control?.syncedAtElapsedMs ?: 0L)
+
+    fun visibleConnectionStatus(currentElapsedMs: Long): String {
+        val ctrl = control ?: return "unknown"
+        val anchoredNow = maxOf(controlNowMs, ctrl.effectiveServerNow(currentElapsedMs))
+        val base = ctrl.connection.effectiveStatus(anchoredNow)
+        return if (controlSyncStale && base == "online") "stale" else base
+    }
+}
 
 object DispenserControlTexts {
     fun commandStatusLabel(status: String): String = when (status) {
@@ -158,10 +179,15 @@ object DispenserControlTexts {
 }
 
 @HiltViewModel
-class DeviceViewModel @Inject constructor(
+class DeviceViewModel(
     private val auth: AuthRepository,
     private val repository: DeviceGateway,
+    private val monotonicClock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
+    @Inject constructor(
+        auth: AuthRepository,
+        repository: DeviceGateway,
+    ) : this(auth, repository, { SystemClock.elapsedRealtime() })
     private val mutable = MutableStateFlow(DeviceUiState())
     val state = mutable.asStateFlow()
     private var uid = (auth.session.value as? AuthSession.Verified)?.user?.uid
@@ -237,6 +263,9 @@ class DeviceViewModel @Inject constructor(
                     controlBusy = false,
                     controlMessage = "",
                     controlError = "",
+                    controlSyncStale = false,
+                    controlSyncError = "",
+                    controlNowMs = 0L,
                     pendingRetryCommand = null,
                 )
             }
@@ -250,14 +279,22 @@ class DeviceViewModel @Inject constructor(
     private suspend fun fetchControlSnapshot(id: String, expectedUid: String?, preserveCommand: DispenserCommand? = null) {
         try {
             val raw = request("$id/control/")
-            val parsed = DeviceContract.control(raw)
+            val elapsed = monotonicClock()
+            val parsed = DeviceContract.control(raw).copy(syncedAtElapsedMs = elapsed)
             val merged = if (preserveCommand != null && parsed.commands.none { it.id == preserveCommand.id }) {
                 parsed.withUpdatedCommand(preserveCommand)
             } else {
                 parsed
             }
             if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
-                mutable.update { it.copy(control = merged, controlError = "") }
+                mutable.update {
+                    it.copy(
+                        control = merged,
+                        controlNowMs = merged.serverNow,
+                        controlSyncStale = false,
+                        controlSyncError = "",
+                    )
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -265,7 +302,17 @@ class DeviceViewModel @Inject constructor(
             if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
                 val msg = (error as? DeviceFailure)?.message
                     ?: "No se pudo consultar el control del dispensador. Reintenta."
-                mutable.update { it.copy(controlError = msg) }
+                val elapsed = monotonicClock()
+                mutable.update {
+                    val existing = it.control
+                    val anchoredNow = existing?.effectiveServerNow(elapsed) ?: it.controlNowMs
+                    it.copy(
+                        controlNowMs = anchoredNow,
+                        controlSyncStale = existing != null,
+                        controlSyncError = msg,
+                        controlError = if (existing == null) msg else it.controlError,
+                    )
+                }
             }
         }
     }
@@ -292,6 +339,9 @@ class DeviceViewModel @Inject constructor(
                     controlBusy = false,
                     controlMessage = "",
                     controlError = "",
+                    controlSyncStale = false,
+                    controlSyncError = "",
+                    controlNowMs = 0L,
                     pendingRetryCommand = null,
                 )
             }
@@ -312,17 +362,28 @@ class DeviceViewModel @Inject constructor(
                     control = null,
                     controlMessage = "",
                     controlError = "",
+                    controlSyncStale = false,
+                    controlSyncError = "",
+                    controlNowMs = 0L,
                     pendingRetryCommand = null,
                 )
             }
         }
         controlJob = viewModelScope.launch {
-            mutable.update { it.copy(controlBusy = true, controlError = "") }
+            mutable.update { it.copy(controlBusy = true, controlSyncError = "") }
             try {
                 val raw = request("$id/control/")
-                val parsed = DeviceContract.control(raw)
+                val elapsed = monotonicClock()
+                val parsed = DeviceContract.control(raw).copy(syncedAtElapsedMs = elapsed)
                 if (uid == expected) {
-                    mutable.update { it.copy(control = parsed, controlError = "") }
+                    mutable.update {
+                        it.copy(
+                            control = parsed,
+                            controlNowMs = parsed.serverNow,
+                            controlSyncStale = false,
+                            controlSyncError = "",
+                        )
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -330,7 +391,17 @@ class DeviceViewModel @Inject constructor(
                 if (uid == expected) {
                     val msg = (error as? DeviceFailure)?.message
                         ?: "No se pudo consultar el control del dispensador. Reintenta."
-                    mutable.update { it.copy(controlError = msg) }
+                    val elapsed = monotonicClock()
+                    mutable.update {
+                        val existing = it.control
+                        val anchoredNow = existing?.effectiveServerNow(elapsed) ?: it.controlNowMs
+                        it.copy(
+                            controlNowMs = anchoredNow,
+                            controlSyncStale = existing != null,
+                            controlSyncError = msg,
+                            controlError = if (existing == null) msg else it.controlError,
+                        )
+                    }
                 }
             } finally {
                 if (uid == expected) mutable.update { it.copy(controlBusy = false) }

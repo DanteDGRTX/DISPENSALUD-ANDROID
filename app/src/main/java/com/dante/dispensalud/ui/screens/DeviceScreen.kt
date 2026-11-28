@@ -386,9 +386,12 @@ private fun DispenserControlSection(
         Spacer(Modifier.height(8.dp))
 
         if (control != null) {
-            val connStatus = control.effectiveConnectionStatus
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(nowElapsed))
+            val connStatus = state.visibleConnectionStatus(nowElapsed)
             val (badgeText, badgeColor, badgeIcon) = when (connStatus) {
                 "online" -> Triple("En línea", DispensaludColors.Success, Icons.Outlined.Wifi)
+                "stale" -> Triple("Estado sin actualizar", DispensaludColors.Warning, Icons.Outlined.SyncProblem)
                 "unknown" -> Triple("Esperando primera conexión", DispensaludColors.Warning, Icons.AutoMirrored.Outlined.HelpOutline)
                 else -> Triple("Sin conexión", DispensaludColors.Warning, Icons.Outlined.WifiOff)
             }
@@ -412,12 +415,29 @@ private fun DispenserControlSection(
                 )
             }
 
-            if (connStatus != "online") {
+            if (state.controlSyncStale) {
+                val referenceTime = control.connection.lastReportAt ?: control.connection.lastCommunicationAt ?: control.serverNow
+                Spacer(Modifier.height(8.dp))
+                InfoBanner(
+                    title = "Conexión sin actualizar",
+                    text = "${state.controlSyncError.ifBlank { "No se pudo actualizar el estado del pastillero." }} Se conservan los últimos datos recibidos (${Formats.dateTime(Instant.ofEpochMilli(referenceTime))}).",
+                    icon = Icons.Outlined.SyncProblem,
+                    color = DispensaludColors.Warning,
+                )
+            } else if (connStatus == "offline") {
                 Spacer(Modifier.height(8.dp))
                 InfoBanner(
                     title = "Pastillero desconectado",
                     text = "El equipo no tiene comunicación reciente. Si envías una orden, quedará pendiente hasta que el pastillero se conecte o vencerá si no responde a tiempo.",
                     icon = Icons.Outlined.WifiOff,
+                    color = DispensaludColors.Warning,
+                )
+            } else if (connStatus == "unknown") {
+                Spacer(Modifier.height(8.dp))
+                InfoBanner(
+                    title = "Estado de control pendiente del primer reporte",
+                    text = "Aún no se ha recibido un reporte del protocolo de control actual.",
+                    icon = Icons.AutoMirrored.Outlined.HelpOutline,
                     color = DispensaludColors.Warning,
                 )
             }
@@ -442,7 +462,7 @@ private fun DispenserControlSection(
                 )
             }
 
-            if (control.isTestModeActive) {
+            if (control.isTestModeActiveAt(effectiveNow)) {
                 val untilText = control.reported?.testModeUntil?.let { Formats.dateTime(Instant.ofEpochMilli(it)) } ?: "finalizar"
                 Spacer(Modifier.height(8.dp))
                 InfoBanner(
@@ -534,6 +554,7 @@ private fun DispenserControlSection(
             color = DispensaludColors.TextSecondary,
         )
 
+        val effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(android.os.SystemClock.elapsedRealtime()))
         (1..4).forEach { slot ->
             val index = slot - 1
             val rep = control.reported
@@ -543,8 +564,11 @@ private fun DispenserControlSection(
             val reminderActive = rep?.reminderActive?.getOrNull(index) == true
             val ledOrigin = rep?.ledOrigins?.getOrNull(index)
             val desiredSlot = control.desired[slot]
-            val latestCommand = control.latestCommandForSlot(slot)
-            val canControlSlot = control.canSetLed(slot) && !state.controlBusy && !state.busy
+            val latestCommand = control.commandForDesired(slot)
+            val effectiveCommandStatus = latestCommand?.effectiveStatus(effectiveNow)
+            val effectiveCommandCode = latestCommand?.effectiveResultCode(effectiveNow)
+            val desiredEffectiveStatus = control.desiredSlotEffectiveStatus(slot, effectiveNow)
+            val canControlSlot = control.canSetLed(slot, effectiveNow) && !state.controlBusy && !state.busy
             val assignmentText = slotAssignments[slot] ?: "Compartimento físico $slot de 4"
 
             DsCard(
@@ -595,12 +619,20 @@ private fun DispenserControlSection(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Requested vs Reported state
+                // Requested vs Reported state (terminal statuses executed/error/superseded never turn into expired after expiresAt)
+                val requestedActionLabel = when {
+                    desiredSlot != null -> if (desiredSlot.on) "Encender luz" else "Apagar luz"
+                    latestCommand?.requestedLedOn != null -> if (latestCommand.requestedLedOn == true) "Encender luz" else "Apagar luz"
+                    else -> null
+                }
                 val requestedText = when {
-                    desiredSlot == null -> "Estado solicitado: Sin solicitud activa"
-                    desiredSlot.isExpired(control.serverNow) ->
-                        "Estado solicitado: ${if (desiredSlot.on) "Encender luz" else "Apagar luz"} (solicitud vencida)"
-                    else -> "Estado solicitado: ${if (desiredSlot.on) "Encender luz" else "Apagar luz"}"
+                    requestedActionLabel == null -> "Estado solicitado: Sin solicitud activa"
+                    desiredEffectiveStatus == "executed" -> "Estado solicitado: $requestedActionLabel (confirmada por el equipo)"
+                    desiredEffectiveStatus == "error" -> "Estado solicitado: $requestedActionLabel (no aplicada por el equipo)"
+                    desiredEffectiveStatus == "superseded" -> "Estado solicitado: $requestedActionLabel (reemplazada por orden más reciente)"
+                    desiredEffectiveStatus == "expired" -> "Estado solicitado: $requestedActionLabel (plazo de entrega vencido sin confirmación)"
+                    desiredEffectiveStatus == "received" -> "Estado solicitado: $requestedActionLabel (recibida por el equipo)"
+                    else -> "Estado solicitado: $requestedActionLabel (pendiente de confirmación)"
                 }
                 Text(
                     requestedText,
@@ -643,24 +675,24 @@ private fun DispenserControlSection(
                 )
 
                 // Latest command status for this slot
-                if (latestCommand != null) {
+                if (latestCommand != null && effectiveCommandStatus != null) {
                     Spacer(Modifier.height(8.dp))
-                    val cmdColor = when (latestCommand.status) {
+                    val cmdColor = when (effectiveCommandStatus) {
                         "executed" -> DispensaludColors.Success
                         "pending", "received" -> DispensaludColors.Primary
                         "error", "expired" -> DispensaludColors.Error
                         else -> DispensaludColors.TextSecondary
                     }
                     StatusBadge(
-                        text = "${DispenserControlTexts.commandStatusLabel(latestCommand.status)} · ${DispenserControlTexts.commandActionLabel(latestCommand)}",
+                        text = "${DispenserControlTexts.commandStatusLabel(effectiveCommandStatus)} · ${DispenserControlTexts.commandActionLabel(latestCommand)}",
                         color = cmdColor,
                     )
-                    val codeDescription = DispenserControlTexts.resultCodeDescription(latestCommand.resultCode)
-                    if (codeDescription.isNotBlank() && (latestCommand.status in setOf("error", "expired", "superseded") || latestCommand.resultCode != "OK")) {
+                    val codeDescription = DispenserControlTexts.resultCodeDescription(effectiveCommandCode)
+                    if (codeDescription.isNotBlank() && (effectiveCommandStatus in setOf("error", "expired", "superseded") || effectiveCommandCode != "OK")) {
                         Text(
                             codeDescription,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (latestCommand.status in setOf("error", "expired")) DispensaludColors.Error else DispensaludColors.TextSecondary,
+                            color = if (effectiveCommandStatus in setOf("error", "expired")) DispensaludColors.Error else DispensaludColors.TextSecondary,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
@@ -701,7 +733,9 @@ private fun DispenserControlSection(
         if (control.commands.isNotEmpty()) {
             Text("Órdenes recientes al dispensador", style = MaterialTheme.typography.titleLarge)
             control.commands.take(6).forEach { cmd ->
-                val cmdColor = when (cmd.status) {
+                val cmdEffectiveStatus = cmd.effectiveStatus(effectiveNow)
+                val cmdEffectiveCode = cmd.effectiveResultCode(effectiveNow)
+                val cmdColor = when (cmdEffectiveStatus) {
                     "executed" -> DispensaludColors.Success
                     "pending", "received" -> DispensaludColors.Primary
                     "error", "expired" -> DispensaludColors.Error
@@ -718,14 +752,14 @@ private fun DispenserControlSection(
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        StatusBadge(DispenserControlTexts.commandStatusLabel(cmd.status), cmdColor)
+                        StatusBadge(DispenserControlTexts.commandStatusLabel(cmdEffectiveStatus), cmdColor)
                     }
-                    val detailText = DispenserControlTexts.resultCodeDescription(cmd.resultCode)
+                    val detailText = DispenserControlTexts.resultCodeDescription(cmdEffectiveCode)
                     if (detailText.isNotBlank()) {
                         Text(
                             detailText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (cmd.status in setOf("error", "expired")) DispensaludColors.Error else DispensaludColors.TextSecondary,
+                            color = if (cmdEffectiveStatus in setOf("error", "expired")) DispensaludColors.Error else DispensaludColors.TextSecondary,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }

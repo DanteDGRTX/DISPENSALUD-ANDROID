@@ -10,12 +10,16 @@ data class DispenserConnection(
     val lastReportAt: Long?,
     val staleAfterMs: Long,
 ) {
-    fun isStale(serverNow: Long): Boolean =
-        lastCommunicationAt != null && (serverNow - lastCommunicationAt) > staleAfterMs
+    /**
+     * La antigüedad del control protocolo 2 depende de lastReportAt (no de lastCommunicationAt,
+     * que en firmware antiguo puede provenir del endpoint anterior).
+     */
+    fun isReportStale(nowMs: Long): Boolean =
+        lastReportAt == null || (nowMs - lastReportAt) >= staleAfterMs
 
-    fun effectiveStatus(serverNow: Long): String = when {
-        status == "online" && !isStale(serverNow) -> "online"
-        status == "unknown" && lastCommunicationAt == null -> "unknown"
+    fun effectiveStatus(nowMs: Long): String = when {
+        status == "unknown" || lastReportAt == null -> "unknown"
+        status == "online" && !isReportStale(nowMs) -> "online"
         else -> "offline"
     }
 }
@@ -45,7 +49,8 @@ data class DispenserDesiredSlot(
     val requestedAt: Long,
     val expiresAt: Long,
 ) {
-    fun isExpired(serverNow: Long): Boolean = serverNow >= expiresAt
+    /** expiresAt es el plazo máximo de entrega para órdenes aún no confirmadas; no invalida órdenes ya terminales. */
+    fun isDeliveryWindowElapsed(nowMs: Long): Boolean = nowMs >= expiresAt
 }
 
 data class DispenserCommand(
@@ -68,8 +73,25 @@ data class DispenserCommand(
     /** En el contrato productivo (schema 2), el id de la orden es exactamente el requestId de 32 hex enviado al crearla. */
     val requestId: String get() = id
 
+    val isTerminal: Boolean
+        get() = status in TERMINAL_STATUSES
+
+    /**
+     * Mantiene intactos los estados terminales (executed, error, expired, superseded) aunque haya
+     * pasado expiresAt; solo vence por reloj si seguía en pending o received.
+     */
+    fun effectiveStatus(nowMs: Long): String =
+        if (!isTerminal && nowMs >= expiresAt) "expired" else status
+
+    fun effectiveResultCode(nowMs: Long): String? =
+        if (!isTerminal && nowMs >= expiresAt && resultCode == null) "NO_CONFIRMATION" else resultCode
+
     val requestedLedOn: Boolean?
         get() = if (action == "SET_LED" && parameters.has("on") && !parameters.isNull("on")) parameters.getBoolean("on") else null
+
+    companion object {
+        val TERMINAL_STATUSES = setOf("executed", "error", "expired", "superseded")
+    }
 }
 
 data class DispenserHardwareEvent(
@@ -103,19 +125,29 @@ data class DispenserControl(
     val lastSequence: Long = 0L,
     val expectedLatencyMs: Long = 25_000L,
     val gpioFeedback: String = "REPORTED_OUTPUT_NOT_PHYSICAL_PROOF",
+    val syncedAtElapsedMs: Long = 0L,
 ) {
     val canControlRole: Boolean get() = role in setOf("owner", "caregiver")
     val isProtocol2: Boolean get() = protocol == 2
-    val effectiveConnectionStatus: String get() = connection.effectiveStatus(serverNow)
+
+    /** Calcula la hora del servidor anclada al tiempo monótono transcurrido desde la última respuesta válida. */
+    fun effectiveServerNow(currentElapsedMs: Long = syncedAtElapsedMs): Long =
+        serverNow + (currentElapsedMs - syncedAtElapsedMs).coerceAtLeast(0L)
+
+    fun effectiveConnectionStatus(currentElapsedMs: Long = syncedAtElapsedMs): String =
+        connection.effectiveStatus(effectiveServerNow(currentElapsedMs))
+
+    val effectiveConnectionStatus: String get() = effectiveConnectionStatus(syncedAtElapsedMs)
     val isOnline: Boolean get() = effectiveConnectionStatus == "online"
     val isTestModeActive: Boolean get() = reported?.isTestModeActive(serverNow) == true
+    fun isTestModeActiveAt(nowMs: Long): Boolean = reported?.isTestModeActive(nowMs) == true
     val hasAnyActiveReminder: Boolean get() = reported?.reminderActive?.any { it } == true
 
     fun supports(capability: String): Boolean = isProtocol2 && capability in capabilities
     fun isSlotReminderActive(slot: Int): Boolean = reported?.reminderActive?.getOrNull(slot - 1) == true
 
-    fun canSetLed(slot: Int): Boolean =
-        slot in 1..4 && canControlRole && supports("SET_LED") && !isTestModeActive && !isSlotReminderActive(slot)
+    fun canSetLed(slot: Int, nowMs: Long = serverNow): Boolean =
+        slot in 1..4 && canControlRole && supports("SET_LED") && !isTestModeActiveAt(nowMs) && !isSlotReminderActive(slot)
 
     fun canRunLedTest(): Boolean =
         canControlRole && supports("LED_TEST") && !hasAnyActiveReminder
@@ -128,6 +160,27 @@ data class DispenserControl(
 
     fun latestCommandForSlot(slot: Int): DispenserCommand? =
         commands.firstOrNull { it.slot == slot && it.action == "SET_LED" }
+
+    fun commandForDesired(slot: Int): DispenserCommand? {
+        val desiredSlot = desired[slot] ?: return latestCommandForSlot(slot)
+        return commands.firstOrNull { it.id == desiredSlot.commandId } ?: latestCommandForSlot(slot)
+    }
+
+    /**
+     * Evalúa el estado de la solicitud deseada en una casilla respetando órdenes terminales:
+     * si la orden ya fue executed, error o superseded, no pasa a vencida aunque nowMs >= expiresAt.
+     */
+    fun desiredSlotEffectiveStatus(slot: Int, nowMs: Long = serverNow): String? {
+        val desiredSlot = desired[slot]
+        val cmd = commandForDesired(slot)
+        if (cmd != null) {
+            return cmd.effectiveStatus(nowMs)
+        }
+        if (desiredSlot != null) {
+            return if (desiredSlot.isDeliveryWindowElapsed(nowMs)) "expired" else "pending"
+        }
+        return null
+    }
 
     fun withUpdatedCommand(command: DispenserCommand): DispenserControl {
         val updatedCommands = (listOf(command) + commands.filterNot { it.id == command.id })
