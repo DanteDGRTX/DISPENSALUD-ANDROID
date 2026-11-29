@@ -1002,4 +1002,206 @@ class DispenserControlAndElderProfileUiTest {
         assertEquals("BUZZER_TEST", sentActions[1].getString("action"))
         assertEquals(500, sentActions[1].getJSONObject("parameters").getInt("durationMs"))
     }
+
+    @Test fun `controlador siempre visible en Mi pastillero sin equipo vinculado en Usuario y Cuidador con 4 casillas y 4 botones deshabilitados sin inventar datos ni emitir POST`() {
+        val auth = LocalTestAuth().apply { verify("unlinked-uid") }
+        val networkCalls = mutableListOf<String>()
+
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, method, _ ->
+                networkCalls += "$method /$path"
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[]}")
+                    else -> error("No debe llamar endpoints de equipo o control sin equipo vinculado: $method $path")
+                }
+            },
+        )
+
+        var currentProfile by mutableStateOf(PresentationProfile.USUARIO)
+        ui.setContent {
+            DispensaludTheme {
+                DeviceScreen(model = vm, presentationProfile = currentProfile)
+            }
+        }
+        ui.waitForIdle()
+
+        // 1. En perfil Usuario sin dispositivos vinculados:
+        ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Sin equipo vinculado", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        for (slot in 1..4) {
+            ui.onNodeWithText("Módulo $slot").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Botón casilla $slot: Encender LED").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        }
+        assertEquals(0, ui.onAllNodesWithText("Quedan", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, ui.onAllNodesWithText("Losartán", substring = true).fetchSemanticsNodes().size)
+        assertTrue("No debe emitir llamadas POST ni control/", networkCalls.none { it.startsWith("POST") || it.contains("control/") })
+
+        // 2. En perfil Cuidador sin dispositivos vinculados: también muestra el controlador con sus 4 módulos y 4 botones deshabilitados:
+        ui.runOnIdle { currentProfile = PresentationProfile.CUIDADOR }
+        ui.waitForIdle()
+        ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Sin equipo vinculado", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        for (slot in 1..4) {
+            ui.onNodeWithText("Módulo $slot").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Botón casilla $slot: Encender LED").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        }
+        assertEquals(0, ui.onAllNodesWithText("Quedan", substring = true).fetchSemanticsNodes().size)
+        assertTrue("No debe emitir llamadas POST ni control/", networkCalls.none { it.startsWith("POST") || it.contains("control/") })
+    }
+
+    @Test fun `equipo vinculado offline muestra inventario con controles deshabilitados al reconectar habilita 4 botones y muestra aviso vivo de boton fisico sin duplicar`() {
+        val deviceId = "c".repeat(24)
+        val auth = LocalTestAuth().apply { verify("offline-online-uid") }
+        val postCalls = mutableListOf<JSONObject>()
+
+        var controlJson = DeviceViewModelTest.sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "offline",
+            serverNow = 1763850100000L,
+            lastCommunicationAt = 1763849900000L,
+            lastReportAt = 1763849900000L,
+        )
+
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, method, body ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[{\"id\":\"$deviceId\",\"name\":\"Pastillero Principal\",\"lowStock\":[]}]}")
+                    path == "$deviceId/" -> DeviceViewModelTest.sampleDetailJson(deviceId)
+                    path == "$deviceId/control/" -> JSONObject(controlJson.toString())
+                    path == "$deviceId/commands/" && method == "POST" -> {
+                        val req = requireNotNull(body)
+                        postCalls += JSONObject(req.toString())
+                        error("No se esperaba POST en este test")
+                    }
+                    else -> error("Ruta no esperada: $method $path")
+                }
+            },
+        )
+
+        ui.setContent {
+            DispensaludTheme {
+                DeviceScreen(model = vm, presentationProfile = PresentationProfile.CUIDADOR)
+            }
+        }
+        ui.runOnIdle { vm.select(deviceId) }
+        ui.waitForIdle()
+
+        // 1. Vinculado pero offline: el inventario y medicamento configurados se muestran, mientras los 4 botones físicos están deshabilitados:
+        ui.onAllNodesWithText("Losartán 50 mg", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Quedan 10 estimadas", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Botón casilla 1: Encender LED").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Botón casilla 2: Apagar LED").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Botón casilla 3: Encender LED").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Botón casilla 4: Encender LED").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Encender luz casilla 1").performScrollTo().assertIsNotEnabled()
+        assertEquals(0, ui.onAllNodesWithText("Nueva actividad en el pastillero").fetchSemanticsNodes().size)
+
+        // 2. Reconexión con un LED_CHANGED de parpadeo: NO genera aviso vivo principal pero sí se conserva en Actividad reciente:
+        controlJson = DeviceViewModelTest.sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "online",
+            serverNow = 1763850108000L,
+            lastCommunicationAt = 1763850107000L,
+            lastReportAt = 1763850107000L,
+        ).apply {
+            getJSONArray("hardwareEvents").put(
+                JSONObject()
+                    .put("id", "0123456789abcdef-98")
+                    .put("bootId", "0123456789abcdef")
+                    .put("sequence", 98L)
+                    .put("kind", "LED_CHANGED")
+                    .put("slot", 1)
+                    .put("value", true)
+                    .put("source", "REMINDER")
+                    .put("observedAt", JSONObject.NULL)
+                    .put("uptimeMs", 140000L)
+                    .put("receivedAt", 1763850107000L),
+            )
+        }
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+        assertEquals(0, ui.onAllNodesWithText("Nueva actividad en el pastillero").fetchSemanticsNodes().size)
+        ui.onNodeWithText("Casilla 1 · Luz LED encendida").performScrollTo().assertIsDisplayed()
+
+        // 3. Cuando llega un nuevo evento BUTTON_PRESSED, los 4 controles siguen habilitados y aparece el aviso vivo accesible sin duplicarse en el siguiente polling:
+        controlJson.getJSONArray("hardwareEvents").put(
+            JSONObject()
+                .put("id", "0123456789abcdef-99")
+                .put("bootId", "0123456789abcdef")
+                .put("sequence", 99L)
+                .put("kind", "BUTTON_PRESSED")
+                .put("slot", 1)
+                .put("value", true)
+                .put("source", "BUTTON_TEST")
+                .put("observedAt", JSONObject.NULL)
+                .put("uptimeMs", 145000L)
+                .put("receivedAt", 1763850109000L),
+        )
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+
+        assertTrue(postCalls.isEmpty())
+        ui.onNodeWithText("Botón casilla 1: Encender LED").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Botón casilla 2: Apagar LED").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Botón casilla 3: Encender LED").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Botón casilla 4: Encender LED").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Nueva actividad en el pastillero").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Nueva pulsación de botón físico en Casilla 1: Botón físico presionado", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("no equivalen a notificaciones push con la aplicación cerrada", substring = true).performScrollTo().assertIsDisplayed()
+
+        // Un ciclo adicional de polling con los mismos IDs no duplica el ítem:
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+        assertEquals(1, vm.state.value.liveActivityItems.size)
+    }
+
+    @Test fun `confirmacion manual Ya tome mi dosis tambien esta disponible en perfil Cuidador y persiste sin descontar stock`() {
+        val clock = Clock.fixed(Fixtures.at(12, 10), Fixtures.zone)
+        val patientsRepo = FakePatients()
+        val treatmentsRepo = FakeTreatments().apply {
+            source.result.value = com.dante.dispensalud.domain.AppResult.Success(
+                listOf(Fixtures.treatment.copy(id = Fixtures.treatment.id, compartimento = 1)),
+            )
+        }
+        val dosesRepo = FakeDoses()
+        val alertsRepo = FakeAlerts()
+        val devicesRepo = FakeDevices()
+
+        val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
+        val patientsVm = PatientsViewModel(patientsRepo)
+        val treatmentsVm = TreatmentViewModel(treatmentsRepo)
+        val doseActionsVm = DoseActionsViewModel(dosesRepo)
+
+        ui.setContent {
+            CompositionLocalProvider(LocalPresentationProfile provides PresentationProfile.CUIDADOR) {
+                DispensaludTheme {
+                    DashboardScreen(
+                        vm = dashboardVm,
+                        patientsVM = patientsVm,
+                        treatmentsVM = treatmentsVm,
+                        onPatients = {},
+                        onTreatments = {},
+                        onAlerts = {},
+                        demoMode = false,
+                        doseActions = doseActionsVm,
+                        onDevice = {},
+                        onHistory = {},
+                    )
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Ya tomé mi dosis").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Confirmar toma manual").assertIsDisplayed()
+        ui.onNodeWithText("Confirmar toma").performClick()
+        ui.waitForIdle()
+
+        val savedDose = requireNotNull(dosesRepo.lastUpdated)
+        assertEquals(DoseStatus.TAKEN, savedDose.estado)
+        assertNotNull(savedDose.fechaHoraReal)
+    }
 }

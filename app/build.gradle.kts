@@ -20,8 +20,8 @@ android {
         applicationId = "com.dante.dispensalud"
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.7.0-buzzer-control"
+        versionCode = 10
+        versionName = "1.8.0-always-visible-controller-live-activity"
         buildConfigField("String", "PHOTO_API_BASE_URL", "\"https://www.dispensalud.site\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

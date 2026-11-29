@@ -161,7 +161,7 @@ fun DeviceScreen(
             }
         }
 
-        // Control del dispensador section
+        // Control del dispensador section (always visible: shows unlinked preview with disabled controls before linking)
         val control = state.control
         val detail = state.detail
         if (control != null || detail != null) {
@@ -175,6 +175,22 @@ fun DeviceScreen(
                 onSilenceReminder = { slot -> model.silenceReminder(slot) },
                 onRetryCommand = model::retryLastCommand,
                 onDismissRetry = model::dismissRetryCommand,
+            )
+        } else {
+            SectionTitle("Control del dispensador")
+            CircularPillboxVisualController(
+                deviceName = "Sin equipo vinculado",
+                connectionBadgeText = "Sin equipo vinculado",
+                control = null,
+                slotInventories = emptyMap(),
+                effectiveNow = 0L,
+                busy = state.busy || state.controlBusy,
+                isElderUser = false,
+                buttonHeight = buttonHeight,
+                onSetLed = { _, _ -> },
+                onSilenceReminder = { _ -> },
+                hasLinkedDevice = false,
+                isOnlineForActions = false,
             )
         }
 
@@ -213,9 +229,11 @@ fun DeviceScreen(
         }
 
         if (control != null) {
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
             DispenserTestAndDiagnosticsCard(
                 control = control,
-                effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(android.os.SystemClock.elapsedRealtime())),
+                effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(nowElapsed)),
+                isOnlineForActions = state.visibleConnectionStatus(nowElapsed) == "online",
                 busy = state.busy || state.controlBusy,
                 buttonHeight = buttonHeight,
                 onRequestStatus = model::requestStatus,
@@ -338,6 +356,21 @@ private fun ElderDeviceScreenContent(
                     onRefresh = model::refresh,
                 )
             }
+
+            CircularPillboxVisualController(
+                deviceName = "Sin equipo vinculado",
+                connectionBadgeText = "Sin equipo vinculado",
+                control = null,
+                slotInventories = emptyMap(),
+                effectiveNow = 0L,
+                busy = state.busy || state.controlBusy,
+                isElderUser = true,
+                buttonHeight = buttonHeight,
+                onSetLed = { _, _ -> },
+                onSilenceReminder = { _ -> },
+                hasLinkedDevice = false,
+                isOnlineForActions = false,
+            )
             return@Column
         }
 
@@ -366,6 +399,22 @@ private fun ElderDeviceScreenContent(
                         )
                     }
                 }
+            }
+            if (!hasSelectedDevice) {
+                CircularPillboxVisualController(
+                    deviceName = "Sin equipo vinculado",
+                    connectionBadgeText = "Sin equipo vinculado",
+                    control = null,
+                    slotInventories = emptyMap(),
+                    effectiveNow = 0L,
+                    busy = state.busy || state.controlBusy,
+                    isElderUser = true,
+                    buttonHeight = buttonHeight,
+                    onSetLed = { _, _ -> },
+                    onSilenceReminder = { _ -> },
+                    hasLinkedDevice = false,
+                    isOnlineForActions = false,
+                )
             }
         }
 
@@ -451,6 +500,21 @@ private fun ElderDeviceScreenContent(
                 onDismissRetry = model::dismissRetryCommand,
             )
 
+            if (state.liveActivityNotice.isNotEmpty()) {
+                InfoBanner(
+                    title = "Nueva actividad en el pastillero",
+                    text = state.liveActivityItems.joinToString("\n").ifBlank { state.liveActivityNotice },
+                    icon = Icons.Outlined.NotificationsActive,
+                    color = DispensaludColors.Primary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            Text(
+                text = "Los avisos de órdenes y pulsaciones físicas se muestran mientras esta pantalla está abierta; no equivalen a notificaciones push con la aplicación cerrada.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.TextSecondary,
+            )
+
             // 1b. 3D Circular 4-Module Dispenser Visual Controller
             val connStatusForController = if (control != null) state.visibleConnectionStatus(nowElapsed) else "unknown"
             val connLabelForController = when (connStatusForController) {
@@ -470,6 +534,8 @@ private fun ElderDeviceScreenContent(
                 buttonHeight = buttonHeight,
                 onSetLed = { slot, on -> model.setLed(slot, on) },
                 onSilenceReminder = { slot -> model.silenceReminder(slot) },
+                hasLinkedDevice = true,
+                isOnlineForActions = connStatusForController == "online",
             )
 
             // 2. Four simple, understandable compartment cards (1..4) with estimated inventory counter
@@ -591,7 +657,7 @@ private fun ElderDeviceScreenContent(
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { model.silenceReminder(slot) },
-                            enabled = control != null && control.canSilenceReminder(slot, effectiveNow) && !state.busy && !state.controlBusy,
+                            enabled = connStatusForController == "online" && control != null && control.canSilenceReminder(slot, effectiveNow) && !state.busy && !state.controlBusy,
                             modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
                         ) {
                             Text("Apagar luz y silenciar aviso casilla $slot")
@@ -686,6 +752,7 @@ private fun ElderDeviceScreenContent(
                             DispenserTestAndDiagnosticsCard(
                                 control = control,
                                 effectiveNow = effectiveNow,
+                                isOnlineForActions = connStatusForController == "online",
                                 busy = state.busy || state.controlBusy,
                                 buttonHeight = buttonHeight,
                                 onRequestStatus = model::requestStatus,
@@ -1070,7 +1137,21 @@ private fun DispenserControlSection(
 
     SectionTitle("Control del dispensador")
 
+    if (state.liveActivityNotice.isNotEmpty() && !isElderUser) {
+        InfoBanner(
+            title = "Nueva actividad en el pastillero",
+            text = state.liveActivityItems.joinToString("\n").ifBlank { state.liveActivityNotice },
+            icon = Icons.Outlined.NotificationsActive,
+            color = DispensaludColors.Primary,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
     if (!isElderUser) {
+        Text(
+            text = "Los avisos de órdenes y pulsaciones físicas se muestran mientras esta pantalla está abierta; no equivalen a notificaciones push con la aplicación cerrada.",
+            style = MaterialTheme.typography.bodySmall,
+            color = DispensaludColors.TextSecondary,
+        )
         CircularPillboxVisualController(
             deviceName = deviceName,
             connectionBadgeText = connLabelForSummary,
@@ -1082,6 +1163,8 @@ private fun DispenserControlSection(
             buttonHeight = buttonHeight,
             onSetLed = onSetLed,
             onSilenceReminder = onSilenceReminder,
+            hasLinkedDevice = control != null || detail != null,
+            isOnlineForActions = connStatusForSummary == "online",
         )
     }
 
@@ -1261,8 +1344,8 @@ private fun DispenserControlSection(
         }
     }
 
-    // 4 Physical Compartments (1..4)
-    if (control != null) {
+    // 4 Physical Compartments (1..4) — visible whenever a device is linked (control or detail), even offline
+    if (control != null || detail != null) {
         Text(
             "Cuatro compartimentos físicos (casillas 1 a 4)",
             style = MaterialTheme.typography.titleLarge,
@@ -1273,24 +1356,26 @@ private fun DispenserControlSection(
             color = DispensaludColors.TextSecondary,
         )
 
-        val effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(android.os.SystemClock.elapsedRealtime()))
+        val nowElapsedForSlots = android.os.SystemClock.elapsedRealtime()
+        val effectiveNow = if (control != null) maxOf(state.controlNowMs, control.effectiveServerNow(nowElapsedForSlots)) else 0L
+        val isOnlineForSlots = control != null && state.visibleConnectionStatus(nowElapsedForSlots) == "online"
         (1..4).forEach { slot ->
             val index = slot - 1
-            val rep = control.reported
+            val rep = control?.reported
             val reportedLed = rep?.leds?.getOrNull(index)
             val reportedSensor = rep?.sensors?.getOrNull(index)
             val reportedButton = rep?.buttons?.getOrNull(index)
             val reminderActive = rep?.reminderActive?.getOrNull(index) == true
-            val reminderSilenced = control.isSlotReminderSilenced(slot)
-            val otherAudible = control.otherAudibleSlots(slot)
+            val reminderSilenced = control?.isSlotReminderSilenced(slot) == true
+            val otherAudible = control?.otherAudibleSlots(slot).orEmpty()
             val ledOrigin = rep?.ledOrigins?.getOrNull(index)
-            val desiredSlot = control.desired[slot]
-            val latestCommand = control.commandForDesired(slot)
+            val desiredSlot = control?.desired?.get(slot)
+            val latestCommand = control?.commandForDesired(slot)
             val effectiveCommandStatus = latestCommand?.effectiveStatus(effectiveNow)
             val effectiveCommandCode = latestCommand?.effectiveResultCode(effectiveNow)
-            val desiredEffectiveStatus = control.desiredSlotEffectiveStatus(slot, effectiveNow)
-            val canControlSlot = control.canSetLed(slot, effectiveNow) && !state.controlBusy && !state.busy
-            val canSilenceSlot = control.canSilenceReminder(slot, effectiveNow) && !state.controlBusy && !state.busy
+            val desiredEffectiveStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
+            val canControlSlot = isOnlineForSlots && control != null && control.canSetLed(slot, effectiveNow) && !state.controlBusy && !state.busy
+            val canSilenceSlot = isOnlineForSlots && control != null && control.canSilenceReminder(slot, effectiveNow) && !state.controlBusy && !state.busy
             val assignmentText = slotAssignments[slot] ?: "Compartimento físico $slot de 4"
             val slotInventory = slotInventories[slot]
 
@@ -1507,7 +1592,7 @@ private fun DispenserControlSection(
                     Spacer(Modifier.width(8.dp))
                     Text("Apagar luz y silenciar aviso casilla $slot")
                 }
-                if (!control.supports("SILENCE_REMINDER")) {
+                if (control != null && !control.supports("SILENCE_REMINDER")) {
                     Text(
                         text = "Apagar luz y silenciar aviso: Requiere actualización del equipo",
                         style = MaterialTheme.typography.bodySmall,
@@ -1519,7 +1604,7 @@ private fun DispenserControlSection(
         }
 
         // Recent orders & recent hardware events
-        if (control.commands.isNotEmpty()) {
+        if (control != null && control.commands.isNotEmpty()) {
             Text("Órdenes recientes al dispensador", style = MaterialTheme.typography.titleLarge)
             control.commands.take(6).forEach { cmd ->
                 val cmdEffectiveStatus = cmd.effectiveStatus(effectiveNow)
@@ -1543,6 +1628,16 @@ private fun DispenserControlSection(
                         )
                         StatusBadge(DispenserControlTexts.commandStatusLabel(cmdEffectiveStatus), cmdColor)
                     }
+                    Text(
+                        text = if (cmdEffectiveStatus == "executed") {
+                            "Categoría: Solicitud remota · Confirmación del programa del equipo"
+                        } else {
+                            "Categoría: Solicitud remota · ${DispenserControlTexts.commandStatusLabel(cmdEffectiveStatus)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Primary,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
                     val detailText = DispenserControlTexts.resultCodeDescription(cmdEffectiveCode)
                     if (detailText.isNotBlank()) {
                         Text(
@@ -1569,52 +1664,63 @@ private fun DispenserControlSection(
             }
         }
 
-        Text("Actividad reciente de botones y sensores", style = MaterialTheme.typography.titleLarge)
-        if (control.hardwareEvents.isEmpty()) {
-            DsCard {
-                Text(
-                    "Aún no hay actividad reciente de botones o sensores reportada por el pastillero.",
-                    color = DispensaludColors.TextSecondary,
-                )
-            }
-        } else {
-            control.hardwareEvents.take(10).forEach { event ->
+        if (control != null) {
+            Text("Actividad reciente de botones y sensores", style = MaterialTheme.typography.titleLarge)
+            if (control.hardwareEvents.isEmpty()) {
                 DsCard {
                     Text(
-                        DispenserControlTexts.hardwareEventTitle(event.kind, event.slot, event.value),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        "Origen: ${DispenserControlTexts.hardwareEventSourceLabel(event.source)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        "Aún no hay actividad reciente de botones o sensores reportada por el pastillero.",
                         color = DispensaludColors.TextSecondary,
                     )
-                    if (event.observedAt != null) {
+                }
+            } else {
+                control.hardwareEvents.take(10).forEach { event ->
+                    DsCard {
                         Text(
-                            "Hora observada: ${Formats.dateTime(Instant.ofEpochMilli(event.observedAt))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DispensaludColors.TextSecondary,
+                            DispenserControlTexts.hardwareEventTitle(event.kind, event.slot, event.value),
+                            style = MaterialTheme.typography.titleMedium,
                         )
-                    } else {
                         Text(
-                            "Hora de recepción: ${Formats.dateTime(Instant.ofEpochMilli(event.receivedAt))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DispensaludColors.TextSecondary,
-                        )
-                    }
-                    if (event.stockApplied || event.meaning == "ESTIMATED_HAND_REMOVAL") {
-                        Text(
-                            "Retiro estimado por entrada de mano: -${if (event.estimatedUnits > 0) event.estimatedUnits else 1} unidad estimada (no confirma toma).",
+                            text = if (event.kind == "BUTTON_PRESSED") {
+                                "Categoría: Botón físico en Casilla ${event.slot} (no clasifica dosis omitida ni confirma ingesta)"
+                            } else {
+                                "Categoría: Actividad física del hardware (${if (event.slot in 1..4) "Casilla ${event.slot}" else "Equipo compartido slot 0"})"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = DispensaludColors.Primary,
                         )
-                    }
-                    if (event.stockReviewRequired) {
                         Text(
-                            "Revisa el stock de la casilla: este acceso de sensor no descontó unidades automáticamente.",
+                            "Origen: ${DispenserControlTexts.hardwareEventSourceLabel(event.source)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = DispensaludColors.Warning,
+                            color = DispensaludColors.TextSecondary,
                         )
+                        if (event.observedAt != null) {
+                            Text(
+                                "Hora observada: ${Formats.dateTime(Instant.ofEpochMilli(event.observedAt))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.TextSecondary,
+                            )
+                        } else {
+                            Text(
+                                "Hora de recepción: ${Formats.dateTime(Instant.ofEpochMilli(event.receivedAt))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.TextSecondary,
+                            )
+                        }
+                        if (event.stockApplied || event.meaning == "ESTIMATED_HAND_REMOVAL") {
+                            Text(
+                                "Retiro estimado por entrada de mano: -${if (event.estimatedUnits > 0) event.estimatedUnits else 1} unidad estimada (no confirma toma).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.Primary,
+                            )
+                        }
+                        if (event.stockReviewRequired) {
+                            Text(
+                                "Revisa el stock de la casilla: este acceso de sensor no descontó unidades automáticamente.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.Warning,
+                            )
+                        }
                     }
                 }
             }
@@ -1626,6 +1732,7 @@ private fun DispenserControlSection(
 private fun DispenserTestAndDiagnosticsCard(
     control: DispenserControl,
     effectiveNow: Long,
+    isOnlineForActions: Boolean,
     busy: Boolean,
     buttonHeight: Dp,
     onRequestStatus: () -> Unit,
@@ -1665,7 +1772,7 @@ private fun DispenserTestAndDiagnosticsCard(
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
             onClick = onRequestStatus,
-            enabled = control.canRequestStatus() && !busy,
+            enabled = isOnlineForActions && control.canRequestStatus(effectiveNow) && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
         ) {
             Text("Solicitar reporte al equipo")
@@ -1673,7 +1780,7 @@ private fun DispenserTestAndDiagnosticsCard(
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onRunLedTest,
-            enabled = control.canRunLedTest() && !busy,
+            enabled = isOnlineForActions && control.canRunLedTest(effectiveNow) && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
         ) {
             Text("Probar las 4 luces")
@@ -1681,7 +1788,7 @@ private fun DispenserTestAndDiagnosticsCard(
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onRunBuzzerTest,
-            enabled = control.canRunBuzzerTest(effectiveNow) && !busy,
+            enabled = isOnlineForActions && control.canRunBuzzerTest(effectiveNow) && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
         ) {
             Icon(Icons.Outlined.VolumeUp, contentDescription = null)
@@ -1710,14 +1817,14 @@ private fun DispenserTestAndDiagnosticsCard(
         ) {
             Button(
                 onClick = { onSetTestMode(true) },
-                enabled = control.canToggleTestMode() && !busy,
+                enabled = isOnlineForActions && control.canToggleTestMode(effectiveNow) && !busy,
                 modifier = Modifier.weight(1f).heightIn(min = buttonHeight),
             ) {
                 Text("Activar modo de prueba")
             }
             OutlinedButton(
                 onClick = { onSetTestMode(false) },
-                enabled = control.canToggleTestMode() && !busy,
+                enabled = isOnlineForActions && control.canToggleTestMode(effectiveNow) && !busy,
                 modifier = Modifier.weight(1f).heightIn(min = buttonHeight),
             ) {
                 Text("Desactivar modo de prueba")

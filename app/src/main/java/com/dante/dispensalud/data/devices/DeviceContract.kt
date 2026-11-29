@@ -211,7 +211,12 @@ data class DispenserControl(
         audibleReminderSlots.filter { it != excludingSlot }
 
     fun canSetLed(slot: Int, nowMs: Long = serverNow): Boolean =
-        slot in 1..4 && canControlRole && supports("SET_LED") && !isTestModeActiveAt(nowMs) && !isSlotReminderActive(slot)
+        slot in 1..4 &&
+            canControlRole &&
+            supports("SET_LED") &&
+            isConnectionFreshAt(nowMs) &&
+            !isTestModeActiveAt(nowMs) &&
+            !isSlotReminderActive(slot)
 
     fun canSilenceReminder(slot: Int, nowMs: Long = serverNow): Boolean =
         slot in 1..4 &&
@@ -227,14 +232,14 @@ data class DispenserControl(
             isConnectionFreshAt(nowMs) &&
             !hasAnyActiveReminder
 
-    fun canRunLedTest(): Boolean =
-        canControlRole && supports("LED_TEST") && !hasAnyActiveReminder
+    fun canRunLedTest(nowMs: Long = serverNow): Boolean =
+        canControlRole && supports("LED_TEST") && isConnectionFreshAt(nowMs) && !hasAnyActiveReminder
 
-    fun canToggleTestMode(): Boolean =
-        canControlRole && supports("TEST_MODE") && !hasAnyActiveReminder
+    fun canToggleTestMode(nowMs: Long = serverNow): Boolean =
+        canControlRole && supports("TEST_MODE") && isConnectionFreshAt(nowMs) && !hasAnyActiveReminder
 
-    fun canRequestStatus(): Boolean =
-        canControlRole && supports("GET_STATUS")
+    fun canRequestStatus(nowMs: Long = serverNow): Boolean =
+        canControlRole && supports("GET_STATUS") && isConnectionFreshAt(nowMs)
 
     fun latestCommandForSlot(slot: Int): DispenserCommand? =
         commands.firstOrNull { it.slot == slot && it.action in setOf("SET_LED", "SILENCE_REMINDER") }

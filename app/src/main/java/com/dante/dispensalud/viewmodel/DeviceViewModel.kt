@@ -9,9 +9,12 @@ import com.dante.dispensalud.data.devices.DeviceGateway
 import com.dante.dispensalud.data.devices.DispenserCommand
 import com.dante.dispensalud.data.devices.DispenserCommandDraft
 import com.dante.dispensalud.data.devices.DispenserControl
+import com.dante.dispensalud.data.devices.DispenserHardwareEvent
 import com.dante.dispensalud.domain.auth.AuthRepository
 import com.dante.dispensalud.domain.auth.AuthSession
+import com.dante.dispensalud.ui.util.Formats
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -38,6 +41,8 @@ data class DeviceUiState(
     val controlSyncError: String = "",
     val controlNowMs: Long = 0L,
     val pendingRetryCommand: DispenserCommandDraft? = null,
+    val liveActivityNotice: String = "",
+    val liveActivityItems: List<String> = emptyList(),
 ) {
     /**
      * Estado de conexión visible para la UI:
@@ -209,6 +214,69 @@ object DispenserControlTexts {
         "SYSTEM", "BOOT", "FIRMWARE" -> "Sistema del pastillero"
         else -> "Pastillero"
     }
+
+    fun liveCommandNotice(cmd: DispenserCommand, effectiveStatus: String): String {
+        val ts = Formats.dateTime(Instant.ofEpochMilli(cmd.completedAt ?: cmd.receivedAt ?: cmd.createdAt))
+        val actionLabel = commandActionLabel(cmd)
+        val statusLabel = commandStatusLabel(effectiveStatus)
+        return if (effectiveStatus == "executed") {
+            "Confirmación del programa del equipo: $actionLabel · $statusLabel ($ts)."
+        } else {
+            "Nueva solicitud remota: $actionLabel · $statusLabel ($ts)."
+        }
+    }
+
+    fun liveCommandTransitionNotice(cmd: DispenserCommand, effectiveStatus: String): String {
+        val ts = Formats.dateTime(Instant.ofEpochMilli(cmd.completedAt ?: cmd.receivedAt ?: cmd.createdAt))
+        val actionLabel = commandActionLabel(cmd)
+        val statusLabel = commandStatusLabel(effectiveStatus)
+        return if (effectiveStatus == "executed") {
+            "Confirmación del programa del equipo: $actionLabel · $statusLabel ($ts)."
+        } else {
+            "Actualización de solicitud remota: $actionLabel · $statusLabel ($ts)."
+        }
+    }
+
+    fun isPrimaryLiveHardwareEvent(event: DispenserHardwareEvent): Boolean = when (event.kind) {
+        "BUTTON_PRESSED" -> true
+        "REMINDER_SILENCED" -> true
+        "HARDWARE_ERROR" -> true
+        "MODE_CHANGED" -> true
+        "SENSOR_CHANGED" -> event.value || event.stockApplied || event.meaning == "ESTIMATED_HAND_REMOVAL" || event.stockReviewRequired
+        "LED_CHANGED", "BUZZER_CHANGED" -> false
+        else -> false
+    }
+
+    fun liveHardwareEventNotice(event: DispenserHardwareEvent): String {
+        val ts = Formats.dateTime(Instant.ofEpochMilli(event.observedAt ?: event.receivedAt))
+        val target = if (event.slot in 1..4) "Casilla ${event.slot}" else "Equipo compartido (slot 0)"
+        val sourceLabel = hardwareEventSourceLabel(event.source)
+        return when (event.kind) {
+            "BUTTON_PRESSED" -> {
+                val stateText = if (event.value) "Botón físico presionado" else "Botón físico liberado"
+                "Nueva pulsación de botón físico en $target: $stateText (origen: $sourceLabel · $ts). No confirma toma ni clasifica dosis omitida."
+            }
+            "REMINDER_SILENCED" -> {
+                "Aviso actual silenciado en $target (origen: $sourceLabel · $ts). No confirma toma ni descuenta stock."
+            }
+            "SENSOR_CHANGED" -> {
+                val stockNote = when {
+                    event.stockApplied || event.meaning == "ESTIMATED_HAND_REMOVAL" ->
+                        " · Descuento estimado: -${if (event.estimatedUnits > 0) event.estimatedUnits else 1} unidad"
+                    event.stockReviewRequired ->
+                        " · Requiere revisar el stock de la casilla"
+                    else -> ""
+                }
+                "Nueva actividad de sensor físico en $target (${if (event.value) "acceso detectado" else "cerrado"} · $ts$stockNote)."
+            }
+            "HARDWARE_ERROR" -> {
+                "Aviso interno del hardware en $target (origen: $sourceLabel · $ts)."
+            }
+            else -> {
+                "Nueva actividad física del equipo: ${hardwareEventTitle(event.kind, event.slot, event.value)} (origen: $sourceLabel · $ts)."
+            }
+        }
+    }
 }
 
 @HiltViewModel
@@ -228,6 +296,86 @@ class DeviceViewModel(
     private var controlJob: Job? = null
     private var pollJob: Job? = null
     private var controlPollingActive: Boolean = false
+    private var trackedActivityDeviceId: String? = null
+    private val seenCommandIds = LinkedHashSet<String>()
+    private val seenCommandStatuses = LinkedHashMap<String, String>()
+    private val seenHardwareEventIds = LinkedHashSet<String>()
+
+    private fun recordSeenCommand(id: String, status: String) {
+        if (id !in seenCommandIds && seenCommandIds.size >= MAX_SEEN_ACTIVITY_IDS) {
+            val oldest = seenCommandIds.firstOrNull()
+            if (oldest != null) {
+                seenCommandIds.remove(oldest)
+                seenCommandStatuses.remove(oldest)
+            }
+        }
+        seenCommandIds.add(id)
+        seenCommandStatuses[id] = status
+        while (seenCommandStatuses.size > MAX_SEEN_ACTIVITY_IDS) {
+            val oldestKey = seenCommandStatuses.keys.firstOrNull() ?: break
+            seenCommandStatuses.remove(oldestKey)
+        }
+    }
+
+    private fun recordSeenHardwareEvent(id: String) {
+        if (id !in seenHardwareEventIds && seenHardwareEventIds.size >= MAX_SEEN_ACTIVITY_IDS) {
+            val oldest = seenHardwareEventIds.firstOrNull()
+            if (oldest != null) {
+                seenHardwareEventIds.remove(oldest)
+            }
+        }
+        seenHardwareEventIds.add(id)
+    }
+
+    private fun resetTrackedActivity() {
+        trackedActivityDeviceId = null
+        seenCommandIds.clear()
+        seenCommandStatuses.clear()
+        seenHardwareEventIds.clear()
+    }
+
+    private fun processIncomingActivity(id: String, snapshot: DispenserControl): List<String> {
+        val effectiveNow = snapshot.serverNow
+        if (trackedActivityDeviceId != id) {
+            trackedActivityDeviceId = id
+            seenCommandIds.clear()
+            seenCommandStatuses.clear()
+            seenHardwareEventIds.clear()
+            snapshot.commands.forEach { cmd ->
+                recordSeenCommand(cmd.id, cmd.effectiveStatus(effectiveNow))
+            }
+            snapshot.hardwareEvents.forEach { ev ->
+                recordSeenHardwareEvent(ev.id)
+            }
+            return emptyList()
+        }
+        val notices = mutableListOf<String>()
+        snapshot.commands.forEach { cmd ->
+            val effStatus = cmd.effectiveStatus(effectiveNow)
+            if (cmd.id !in seenCommandIds) {
+                recordSeenCommand(cmd.id, effStatus)
+                notices += DispenserControlTexts.liveCommandNotice(cmd, effStatus)
+            } else if (seenCommandStatuses[cmd.id] != effStatus) {
+                recordSeenCommand(cmd.id, effStatus)
+                if (effStatus in setOf("executed", "error", "expired", "superseded")) {
+                    notices += DispenserControlTexts.liveCommandTransitionNotice(cmd, effStatus)
+                }
+            }
+        }
+        snapshot.hardwareEvents.forEach { ev ->
+            if (ev.id !in seenHardwareEventIds) {
+                recordSeenHardwareEvent(ev.id)
+                if (DispenserControlTexts.isPrimaryLiveHardwareEvent(ev)) {
+                    notices += DispenserControlTexts.liveHardwareEventNotice(ev)
+                }
+            }
+        }
+        return notices
+    }
+
+    companion object {
+        const val MAX_SEEN_ACTIVITY_IDS = 512
+    }
 
     init {
         viewModelScope.launch {
@@ -237,6 +385,7 @@ class DeviceViewModel(
                     activeJob?.cancel()
                     controlJob?.cancel()
                     pollJob?.cancel()
+                    resetTrackedActivity()
                     uid = current
                     mutable.value = DeviceUiState()
                     if (current != null) {
@@ -290,6 +439,7 @@ class DeviceViewModel(
         val previousId = currentDeviceId()
         if (previousId != null && previousId != id) {
             controlJob?.cancel()
+            resetTrackedActivity()
             mutable.update {
                 it.copy(
                     control = null,
@@ -300,6 +450,8 @@ class DeviceViewModel(
                     controlSyncError = "",
                     controlNowMs = 0L,
                     pendingRetryCommand = null,
+                    liveActivityNotice = "",
+                    liveActivityItems = emptyList(),
                 )
             }
         }
@@ -320,12 +472,20 @@ class DeviceViewModel(
                 parsed
             }
             if (uid == expectedUid && (currentDeviceId() == null || currentDeviceId() == id)) {
+                val newNotices = processIncomingActivity(id, merged)
                 mutable.update {
+                    val updatedItems = if (newNotices.isNotEmpty()) {
+                        (newNotices + it.liveActivityItems).distinct().take(5)
+                    } else {
+                        it.liveActivityItems
+                    }
                     it.copy(
                         control = merged,
                         controlNowMs = merged.serverNow,
                         controlSyncStale = false,
                         controlSyncError = "",
+                        liveActivityNotice = newNotices.firstOrNull() ?: it.liveActivityNotice,
+                        liveActivityItems = updatedItems,
                     )
                 }
             }
@@ -354,6 +514,10 @@ class DeviceViewModel(
         mutable.update { it.copy(credential = "") }
     }
 
+    fun dismissLiveActivityNotice() {
+        mutable.update { it.copy(liveActivityNotice = "", liveActivityItems = emptyList()) }
+    }
+
     fun refresh() = operation {
         list()
         currentDeviceId()?.let { id ->
@@ -365,6 +529,7 @@ class DeviceViewModel(
     fun select(id: String) = operation {
         if (currentDeviceId() != id) {
             controlJob?.cancel()
+            resetTrackedActivity()
             mutable.update {
                 it.copy(
                     credential = "",
@@ -376,6 +541,8 @@ class DeviceViewModel(
                     controlSyncError = "",
                     controlNowMs = 0L,
                     pendingRetryCommand = null,
+                    liveActivityNotice = "",
+                    liveActivityItems = emptyList(),
                 )
             }
         } else {
@@ -390,6 +557,7 @@ class DeviceViewModel(
         val expected = uid
         val previousId = currentDeviceId()
         if (previousId != null && previousId != id) {
+            resetTrackedActivity()
             mutable.update {
                 it.copy(
                     control = null,
@@ -399,6 +567,8 @@ class DeviceViewModel(
                     controlSyncError = "",
                     controlNowMs = 0L,
                     pendingRetryCommand = null,
+                    liveActivityNotice = "",
+                    liveActivityItems = emptyList(),
                 )
             }
         }
@@ -409,12 +579,20 @@ class DeviceViewModel(
                 val elapsed = monotonicClock()
                 val parsed = DeviceContract.control(raw).copy(syncedAtElapsedMs = elapsed)
                 if (uid == expected) {
+                    val newNotices = processIncomingActivity(id, parsed)
                     mutable.update {
+                        val updatedItems = if (newNotices.isNotEmpty()) {
+                            (newNotices + it.liveActivityItems).distinct().take(5)
+                        } else {
+                            it.liveActivityItems
+                        }
                         it.copy(
                             control = parsed,
                             controlNowMs = parsed.serverNow,
                             controlSyncStale = false,
                             controlSyncError = "",
+                            liveActivityNotice = newNotices.firstOrNull() ?: it.liveActivityNotice,
+                            liveActivityItems = updatedItems,
                         )
                     }
                 }
@@ -590,10 +768,10 @@ class DeviceViewModel(
             }
             return false
         }
-        if (action in setOf("SILENCE_REMINDER", "BUZZER_TEST") && !ctrl.isConnectionFreshAt(effectiveNow)) {
+        if (!ctrl.isConnectionFreshAt(effectiveNow) || mutable.value.controlSyncStale) {
             mutable.update {
                 it.copy(
-                    controlError = "Espera una comunicación reciente del equipo antes de enviar una orden de sonido.",
+                    controlError = "Espera una comunicación reciente del equipo antes de enviar una orden física.",
                     controlMessage = "",
                 )
             }

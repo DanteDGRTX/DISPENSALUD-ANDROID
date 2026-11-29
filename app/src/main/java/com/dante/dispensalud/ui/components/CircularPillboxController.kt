@@ -77,6 +77,8 @@ fun CircularPillboxVisualController(
     buttonHeight: Dp,
     onSetLed: (slot: Int, on: Boolean) -> Unit,
     onSilenceReminder: (slot: Int) -> Unit = {},
+    hasLinkedDevice: Boolean = control != null || slotInventories.isNotEmpty(),
+    isOnlineForActions: Boolean = control?.isConnectionFreshAt(effectiveNow) == true,
     modifier: Modifier = Modifier,
 ) {
     val fontScale = LocalDensity.current.fontScale
@@ -94,11 +96,23 @@ fun CircularPillboxVisualController(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "El indicador luminoso solo se muestra encendido cuando el pastillero lo informa. Toca los botones de cada módulo para encender o apagar su luz guía.",
+            text = if (!hasLinkedDevice) {
+                "Sin equipo vinculado. Las 4 casillas y sus botones se muestran como vista del controlador y permanecen deshabilitados hasta vincular y conectar tu pastillero."
+            } else {
+                "El indicador luminoso solo se muestra encendido cuando el pastillero lo informa. Toca los botones de cada módulo para encender o apagar su luz guía."
+            },
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (isElderUser) 17.sp else 14.sp),
             color = DispensaludColors.TextSecondary,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (!hasLinkedDevice) {
+            Spacer(Modifier.height(8.dp))
+            StatusBadge(
+                text = "Sin equipo vinculado",
+                color = DispensaludColors.Warning,
+                icon = Icons.Outlined.LinkOff,
+            )
+        }
         Spacer(Modifier.height(14.dp))
 
         // 1. 3D-Styled Circular 4-Module Dispenser Illustration (Canvas)
@@ -156,10 +170,10 @@ fun CircularPillboxVisualController(
                 }
                 val activeLitSlots = (1..4).filter { reportedLeds[it - 1] }
                 Text(
-                    text = if (activeLitSlots.isEmpty()) {
-                        "Luces informadas por el equipo: todas apagadas"
-                    } else {
-                        "Luces encendidas informadas: Casilla ${activeLitSlots.joinToString(", ")}"
+                    text = when {
+                        !hasLinkedDevice -> "Vincula o selecciona un pastillero para consultar inventario y activar controles."
+                        activeLitSlots.isEmpty() -> "Luces informadas por el equipo: todas apagadas"
+                        else -> "Luces encendidas informadas: Casilla ${activeLitSlots.joinToString(", ")}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = DispensaludColors.TextSecondary,
@@ -190,12 +204,12 @@ fun CircularPillboxVisualController(
             if (twoCols) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TactileModuleControlTile(1, control, slotInventories[1], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
-                        TactileModuleControlTile(2, control, slotInventories[2], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(1, control, slotInventories[1], effectiveNow, busy, isElderUser, buttonHeight, hasLinkedDevice, isOnlineForActions, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(2, control, slotInventories[2], effectiveNow, busy, isElderUser, buttonHeight, hasLinkedDevice, isOnlineForActions, onSetLed, onSilenceReminder, Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TactileModuleControlTile(3, control, slotInventories[3], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
-                        TactileModuleControlTile(4, control, slotInventories[4], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(3, control, slotInventories[3], effectiveNow, busy, isElderUser, buttonHeight, hasLinkedDevice, isOnlineForActions, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(4, control, slotInventories[4], effectiveNow, busy, isElderUser, buttonHeight, hasLinkedDevice, isOnlineForActions, onSetLed, onSilenceReminder, Modifier.weight(1f))
                     }
                 }
             } else {
@@ -209,6 +223,8 @@ fun CircularPillboxVisualController(
                             busy = busy,
                             isElderUser = isElderUser,
                             buttonHeight = buttonHeight,
+                            hasLinkedDevice = hasLinkedDevice,
+                            isOnlineForActions = isOnlineForActions,
                             onSetLed = onSetLed,
                             onSilenceReminder = onSilenceReminder,
                             modifier = Modifier.fillMaxWidth(),
@@ -229,6 +245,8 @@ private fun TactileModuleControlTile(
     busy: Boolean,
     isElderUser: Boolean,
     buttonHeight: Dp,
+    hasLinkedDevice: Boolean,
+    isOnlineForActions: Boolean,
     onSetLed: (slot: Int, on: Boolean) -> Unit,
     onSilenceReminder: (slot: Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -242,8 +260,8 @@ private fun TactileModuleControlTile(
     val desiredSlot = control?.desired?.get(slot)
     val latestCommand = control?.commandForDesired(slot)
     val desiredStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
-    val canControl = control != null && control.canSetLed(slot, effectiveNow) && !busy
-    val canSilence = control != null && control.canSilenceReminder(slot, effectiveNow) && !busy
+    val canControl = hasLinkedDevice && isOnlineForActions && control != null && control.canSetLed(slot, effectiveNow) && !busy
+    val canSilence = hasLinkedDevice && isOnlineForActions && control != null && control.canSilenceReminder(slot, effectiveNow) && !busy
     val targetTurnOn = reportedLed != true
 
     Surface(
@@ -287,10 +305,11 @@ private fun TactileModuleControlTile(
                     )
                 }
                 Text(
-                    text = when (reportedLed) {
-                        true -> "LED encendido"
-                        false -> "LED apagado"
-                        null -> "Sin reporte"
+                    text = when {
+                        !hasLinkedDevice -> "Sin equipo vinculado"
+                        reportedLed == true -> "LED encendido"
+                        reportedLed == false -> "LED apagado"
+                        else -> "Sin reporte"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (reportedLed == true) moduleColor else DispensaludColors.TextSecondary,
@@ -298,7 +317,14 @@ private fun TactileModuleControlTile(
                 )
             }
 
-            if (inventory != null && inventory.hasAssignedTreatment) {
+            if (!hasLinkedDevice) {
+                Text(
+                    text = "Sin equipo vinculado · sin inventario cargado",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DispensaludColors.TextSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (inventory != null && inventory.hasAssignedTreatment) {
                 Text(
                     text = inventory.medicineLabel,
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = if (isElderUser) 19.sp else 16.sp),

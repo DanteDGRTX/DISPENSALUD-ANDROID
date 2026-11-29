@@ -809,6 +809,185 @@ class DeviceViewModelTest {
         assertNull(vm.state.value.pendingRetryCommand)
     }
 
+    @Test
+    fun offlineGatingReconnectionAndLiveActivityDeduplicationWorkWithoutDuplicatesOrFakeAutoResend() = runTest {
+        val deviceId = "e".repeat(24)
+        val otherDeviceId = "f".repeat(24)
+        val auth = LocalTestAuth().apply { verify("device-account") }
+        val commandRequests = mutableListOf<JSONObject>()
+        var elapsedMs = 1_000L
+
+        // Snapshot inicial en estado offline:
+        var controlResponse = sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "offline",
+            serverNow = 1763850100000L,
+            lastCommunicationAt = 1763849900000L,
+            lastReportAt = 1763849900000L,
+        )
+
+        val gateway = DeviceGateway { path, method, body ->
+            when {
+                path.isEmpty() -> JSONObject()
+                    .put(
+                        "devices",
+                        org.json.JSONArray()
+                            .put(JSONObject().put("id", deviceId).put("name", "Pastillero Principal").put("lowStock", org.json.JSONArray()))
+                            .put(JSONObject().put("id", otherDeviceId).put("name", "Pastillero Secundario").put("lowStock", org.json.JSONArray())),
+                    )
+                path == "$deviceId/" -> sampleDetailJson(deviceId)
+                path == "$otherDeviceId/" -> sampleDetailJson(otherDeviceId)
+                path == "$deviceId/control/" -> JSONObject(controlResponse.toString())
+                path == "$otherDeviceId/control/" -> sampleControlJson(otherDeviceId)
+                path == "$deviceId/commands/" && method == "POST" -> {
+                    val req = requireNotNull(body)
+                    commandRequests += JSONObject(req.toString())
+                    val cmd = sampleCommandJson(
+                        id = req.getString("requestId"),
+                        deviceId = deviceId,
+                        sequence = (commandRequests.size + 40).toLong(),
+                        action = req.getString("action"),
+                        slot = if (req.isNull("slot")) null else req.getInt("slot"),
+                        on = req.getJSONObject("parameters").optBoolean("on", false),
+                        status = "pending",
+                    )
+                    JSONObject().put("duplicate", false).put("command", cmd)
+                }
+                else -> error("Ruta no esperada: $method $path")
+            }
+        }
+
+        val vm = vm(gateway)
+        runCurrent()
+        vm.select(deviceId)
+        runCurrent()
+
+        // 1. La carga inicial NO emite aviso de actividad nueva para órdenes o eventos históricos:
+        assertEquals("", vm.state.value.liveActivityNotice)
+        assertTrue(vm.state.value.liveActivityItems.isEmpty())
+
+        // 2. Con el equipo desconectado (offline), el inventario sigue disponible pero los controles físicos se deshabilitan y NO envían POST:
+        val offlineControl = requireNotNull(vm.state.value.control)
+        assertEquals(4, requireNotNull(vm.state.value.detail).getJSONArray("slots").length())
+        assertFalse(offlineControl.canSetLed(1))
+        assertFalse(offlineControl.canRunLedTest())
+        assertFalse(offlineControl.canToggleTestMode())
+        assertFalse(offlineControl.canRequestStatus())
+
+        vm.setLed(1, true)
+        runCurrent()
+        assertTrue(commandRequests.isEmpty())
+        assertTrue(vm.state.value.controlError.contains("comunicación reciente"))
+
+        // 3. Un segundo refresco con los mismos IDs de comandos y eventos históricos NO genera avisos duplicados:
+        vm.refreshControl(deviceId)
+        runCurrent()
+        assertEquals("", vm.state.value.liveActivityNotice)
+        assertTrue(vm.state.value.liveActivityItems.isEmpty())
+
+        // 4. Al reconectarse el equipo (online con reporte reciente), los controles físicos vuelven a habilitarse sin reenviar comandos fallidos automáticamente:
+        controlResponse = sampleControlJson(
+            deviceId = deviceId,
+            connectionStatus = "online",
+            serverNow = 1763850105000L,
+            lastCommunicationAt = 1763850104000L,
+            lastReportAt = 1763850104000L,
+        )
+        vm.refreshControl(deviceId)
+        runCurrent()
+        assertTrue(commandRequests.isEmpty())
+        val onlineControl = requireNotNull(vm.state.value.control)
+        assertTrue(onlineControl.canSetLed(1))
+        assertEquals("", vm.state.value.liveActivityNotice)
+
+        // 4b. Un evento LED_CHANGED de parpadeo automático se conserva en control.hardwareEvents pero NO inunda el aviso vivo principal:
+        controlResponse.getJSONArray("hardwareEvents").put(
+            JSONObject()
+                .put("id", "0123456789abcdef-87")
+                .put("bootId", "0123456789abcdef")
+                .put("sequence", 87L)
+                .put("kind", "LED_CHANGED")
+                .put("slot", 3)
+                .put("value", true)
+                .put("source", "REMINDER")
+                .put("observedAt", JSONObject.NULL)
+                .put("uptimeMs", 129500L)
+                .put("receivedAt", 1763850105500L),
+        )
+        vm.refreshControl(deviceId)
+        runCurrent()
+        assertEquals("", vm.state.value.liveActivityNotice)
+        assertTrue(vm.state.value.liveActivityItems.isEmpty())
+        assertTrue(requireNotNull(vm.state.value.control).hardwareEvents.any { it.id == "0123456789abcdef-87" && it.kind == "LED_CHANGED" })
+
+        // 5. Cuando llega un nuevo evento físico de botón (ID nuevo) y una nueva orden remota (ID nuevo), se publica aviso deduplicado diferenciando solicitud remota y pulsación física:
+        val newCmdId = "99999999999999999999999999999999"
+        controlResponse.getJSONArray("commands").put(
+            sampleCommandJson(
+                id = newCmdId,
+                deviceId = deviceId,
+                sequence = 15L,
+                action = "SET_LED",
+                slot = 3,
+                on = true,
+                status = "pending",
+            ).put("expiresAt", 1763850150000L),
+        )
+        controlResponse.getJSONArray("hardwareEvents").put(
+            JSONObject()
+                .put("id", "0123456789abcdef-88")
+                .put("bootId", "0123456789abcdef")
+                .put("sequence", 88L)
+                .put("kind", "BUTTON_PRESSED")
+                .put("slot", 3)
+                .put("value", true)
+                .put("source", "BUTTON_TEST")
+                .put("observedAt", JSONObject.NULL)
+                .put("uptimeMs", 130000L)
+                .put("receivedAt", 1763850106000L),
+        )
+        vm.refreshControl(deviceId)
+        runCurrent()
+
+        val firstNotice = vm.state.value.liveActivityNotice
+        assertTrue(firstNotice.contains("Nueva solicitud remota: Encender luz de casilla 3"))
+        assertEquals(2, vm.state.value.liveActivityItems.size)
+        assertTrue(vm.state.value.liveActivityItems.any { it.contains("Nueva pulsación de botón físico en Casilla 3: Botón físico presionado") })
+
+        // 6. El siguiente ciclo de polling con los mismos IDs NO vuelve a duplicar los avisos en la lista:
+        vm.refreshControl(deviceId)
+        runCurrent()
+        assertEquals(2, vm.state.value.liveActivityItems.size)
+
+        // 7. Cuando el comando cambia a estado terminal (executed), emite aviso de confirmación del programa del equipo una sola vez:
+        val cmds = org.json.JSONArray()
+        cmds.put(
+            sampleCommandJson(
+                id = newCmdId,
+                deviceId = deviceId,
+                sequence = 15L,
+                action = "SET_LED",
+                slot = 3,
+                on = true,
+                status = "executed",
+                receivedAt = 1763850106500L,
+                completedAt = 1763850107000L,
+                resultCode = "OK",
+            ),
+        )
+        controlResponse.put("commands", cmds)
+        vm.refreshControl(deviceId)
+        runCurrent()
+        assertTrue(vm.state.value.liveActivityNotice.contains("Confirmación del programa del equipo: Encender luz de casilla 3"))
+        assertEquals(3, vm.state.value.liveActivityItems.size)
+
+        // 8. Cambiar de dispositivo o cuenta limpia inmediatamente los avisos vivos de actividad:
+        vm.select(otherDeviceId)
+        runCurrent()
+        assertEquals("", vm.state.value.liveActivityNotice)
+        assertTrue(vm.state.value.liveActivityItems.isEmpty())
+    }
+
     companion object {
         fun sampleDetailJson(deviceId: String, role: String = "owner"): JSONObject = JSONObject(
             """

@@ -95,6 +95,14 @@ fun DashboardScreen(
         return
     }
 
+    var recordingCuidadorDose by remember { mutableStateOf<Pair<com.dante.dispensalud.domain.model.DoseEvent, Boolean>?>(null) }
+    val activeCuidadorDialog = recordingCuidadorDose
+    if (activeCuidadorDialog != null && doseActions != null) {
+        ManualDoseDialog(activeCuidadorDialog.first, activeCuidadorDialog.second, doseActions) {
+            recordingCuidadorDose = null
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -134,9 +142,13 @@ fun DashboardScreen(
                     }
                 }
                 item {
+                    val now = rememberNow()
+                    val duePendingDose = data.dosisDelDia.firstOrNull {
+                        it.estado == DoseStatus.PENDING && !it.fechaHoraProgramada.isAfter(now)
+                    }
                     SectionTitle("Próxima dosis")
                     val next = data.proximaDosis
-                    if (next == null) {
+                    if (next == null && duePendingDose == null) {
                         DsCard {
                             Text("No hay dosis futuras registradas.")
                             Text(
@@ -145,8 +157,37 @@ fun DashboardScreen(
                                 color = DispensaludColors.TextSecondary,
                             )
                         }
-                    } else {
+                    } else if (next != null) {
                         DoseCard(next, treatmentMap[next.treatmentId])
+                    }
+                    if (duePendingDose != null && doseActions != null) {
+                        val dueTreatment = treatmentMap[duePendingDose.treatmentId]
+                        Spacer(Modifier.height(10.dp))
+                        DsCard(glow = true) {
+                            StatusBadge("Dosis lista para confirmar", DispensaludColors.Warning)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                dueTreatment?.medicamento ?: "Medicamento programado",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                listOfNotNull(
+                                    dueTreatment?.dosis?.takeIf { it.isNotBlank() },
+                                    "Programada: ${Formats.time(duePendingDose.fechaHoraProgramada)}",
+                                    dueTreatment?.compartimento?.let { "Casilla $it" },
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.TextSecondary,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            PrimaryButton(
+                                text = "Ya tomé mi dosis",
+                                onClick = { recordingCuidadorDose = duePendingDose to false },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                icon = Icons.Outlined.CheckCircle,
+                            )
+                        }
                     }
                 }
                 item {
