@@ -467,6 +467,141 @@ class DeviceViewModelTest {
         vm.setControlPolling(false)
     }
 
+    @Test fun `control parser soporta contrato aditivo de inventario HAND_ACCESS eventos ESTIMATED_HAND_REMOVAL y sigue tolerante si inventory se omite`() {
+        val deviceId = "a".repeat(24)
+
+        // 1. Respuesta de servidor anterior sin inventory ni campos aditivos sigue siendo válida:
+        val legacyJson = sampleControlJson(deviceId)
+        assertFalse(legacyJson.has("inventory"))
+        val legacySnapshot = DeviceContract.control(legacyJson)
+        assertTrue(legacySnapshot.inventory.isEmpty())
+        assertFalse(legacySnapshot.hardwareEvents.first().stockApplied)
+        assertFalse(legacySnapshot.hardwareEvents.first().stockReviewRequired)
+        assertEquals(0, legacySnapshot.hardwareEvents.first().estimatedUnits)
+        assertNull(legacySnapshot.hardwareEvents.first().meaning)
+
+        // 2. Respuesta con inventory (4 casillas), HAND_ACCESS_ESTIMATE y campos aditivos en hardwareEvents:
+        val additiveJson = sampleControlJson(deviceId).apply {
+            put("firmware", "2.1.0-hand-stock")
+            put(
+                "capabilities",
+                org.json.JSONArray()
+                    .put("SET_LED")
+                    .put("GET_STATUS")
+                    .put("LED_TEST")
+                    .put("TEST_MODE")
+                    .put("HARDWARE_EVENTS")
+                    .put("HAND_ACCESS_ESTIMATE"),
+            )
+            put(
+                "inventory",
+                org.json.JSONArray()
+                    .put(JSONObject("""{"slot":1,"stock":2,"threshold":3,"units":1,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","stockSetAt":1763850000000,"lowStock":true,"handAccessSupported":true}"""))
+                    .put(JSONObject("""{"slot":2,"stock":8,"threshold":2,"units":1,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","stockSetAt":1763850000000,"lowStock":false,"handAccessSupported":false}"""))
+                    .put(JSONObject("""{"slot":3,"stock":6,"threshold":2,"units":1,"decrementOnAccess":false,"stockMode":"SCHEDULED_ACCESS","stockSetAt":null,"lowStock":false,"handAccessSupported":true}"""))
+                    .put(JSONObject("""{"slot":4,"stock":12,"threshold":4,"units":1,"decrementOnAccess":true,"stockMode":"SCHEDULED_ACCESS","stockSetAt":1763840000000,"lowStock":false,"handAccessSupported":true}""")),
+            )
+            put(
+                "hardwareEvents",
+                org.json.JSONArray()
+                    .put(
+                        JSONObject(
+                            """
+                            {
+                              "id": "0123456789abcdef-11",
+                              "bootId": "0123456789abcdef",
+                              "sequence": 11,
+                              "kind": "SENSOR_CHANGED",
+                              "slot": 1,
+                              "value": true,
+                              "source": "IDLE",
+                              "observedAt": 1763850008000,
+                              "uptimeMs": 99000,
+                              "receivedAt": 1763850009000,
+                              "stockApplied": true,
+                              "stockReviewRequired": false,
+                              "estimatedUnits": 1,
+                              "meaning": "ESTIMATED_HAND_REMOVAL"
+                            }
+                            """.trimIndent(),
+                        ),
+                    ),
+            )
+        }
+        val snapshot = DeviceContract.control(additiveJson)
+        assertTrue(snapshot.capabilities.contains("HAND_ACCESS_ESTIMATE"))
+        val inv1 = requireNotNull(snapshot.inventory[1])
+        assertEquals(2, inv1.stock)
+        assertEquals(3, inv1.threshold)
+        assertEquals("HAND_ACCESS", inv1.stockMode)
+        assertTrue(inv1.lowStock)
+        assertTrue(inv1.handAccessSupported)
+        assertTrue(inv1.isHandAccessMode)
+        assertFalse(inv1.handAccessPendingFirmware)
+
+        val inv2 = requireNotNull(snapshot.inventory[2])
+        assertTrue(inv2.isHandAccessMode)
+        assertFalse(inv2.handAccessSupported)
+        assertTrue(inv2.handAccessPendingFirmware)
+
+        val event = snapshot.hardwareEvents.single()
+        assertTrue(event.stockApplied)
+        assertFalse(event.stockReviewRequired)
+        assertEquals(1, event.estimatedUnits)
+        assertEquals("ESTIMATED_HAND_REMOVAL", event.meaning)
+    }
+
+    @Test fun `detail y saveSlots validan stockMode HAND_ACCESS con units igual a 1 y envian PUT con revision CAS`() = runTest {
+        val deviceId = "a".repeat(24)
+        var capturedPutBody: JSONObject? = null
+        val vm = vm(
+            DeviceGateway { path, method, body ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[]}")
+                    path == "$deviceId/" && method == "GET" -> sampleDetailJson(deviceId)
+                    path == "$deviceId/" && method == "PUT" -> {
+                        capturedPutBody = requireNotNull(body)
+                        sampleDetailJson(deviceId).apply {
+                            put("revision", 4)
+                            put("slots", body.getJSONArray("slots"))
+                        }
+                    }
+                    path == "$deviceId/control/" -> sampleControlJson(deviceId)
+                    else -> error("Ruta no esperada: $method $path")
+                }
+            },
+        )
+        runCurrent()
+        vm.select(deviceId)
+        runCurrent()
+
+        val slots = org.json.JSONArray()
+            .put(JSONObject().put("slot", 1).put("stock", 14).put("units", 1).put("threshold", 4).put("decrementOnAccess", true).put("stockMode", "HAND_ACCESS").put("treatmentId", "t-1"))
+            .put(JSONObject().put("slot", 2).put("stock", 8).put("units", 1).put("threshold", 2).put("decrementOnAccess", true).put("stockMode", "SCHEDULED_ACCESS").put("treatmentId", JSONObject.NULL))
+            .put(JSONObject().put("slot", 3).put("stock", 6).put("units", 1).put("threshold", 2).put("decrementOnAccess", false).put("treatmentId", JSONObject.NULL))
+            .put(JSONObject().put("slot", 4).put("stock", 12).put("units", 1).put("threshold", 4).put("decrementOnAccess", true).put("treatmentId", JSONObject.NULL))
+
+        vm.saveSlots(slots)
+        runCurrent()
+
+        val sent = requireNotNull(capturedPutBody)
+        assertEquals(3L, sent.getLong("revision"))
+        assertEquals("HAND_ACCESS", sent.getJSONArray("slots").getJSONObject(0).getString("stockMode"))
+        assertEquals(14, sent.getJSONArray("slots").getJSONObject(0).getInt("stock"))
+        assertEquals("Casillas guardadas. El equipo recibirá los cambios al sincronizar.", vm.state.value.message)
+
+        // HAND_ACCESS con units != 1 es rechazado por el contrato:
+        val invalidDetail = sampleDetailJson(deviceId).apply {
+            getJSONArray("slots").getJSONObject(0).put("stockMode", "HAND_ACCESS").put("units", 2)
+        }
+        try {
+            DeviceContract.detail(invalidDetail)
+            fail("Debió rechazar HAND_ACCESS con units != 1")
+        } catch (_: IllegalArgumentException) {
+            // Esperado
+        }
+    }
+
     companion object {
         fun sampleDetailJson(deviceId: String, role: String = "owner"): JSONObject = JSONObject(
             """

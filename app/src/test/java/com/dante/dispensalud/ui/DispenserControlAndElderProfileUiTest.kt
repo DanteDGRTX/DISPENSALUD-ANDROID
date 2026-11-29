@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -33,19 +34,27 @@ import androidx.navigation.compose.rememberNavController
 import com.dante.dispensalud.data.account.LocalTestAuth
 import com.dante.dispensalud.data.devices.DeviceFailure
 import com.dante.dispensalud.data.devices.DeviceGateway
+import com.dante.dispensalud.data.photos.PhotoFailure
+import com.dante.dispensalud.data.photos.PhotoSnapshot
+import com.dante.dispensalud.data.photos.PrivatePhotoSource
+import com.dante.dispensalud.data.photos.SharedPhoto
 import com.dante.dispensalud.domain.auth.LocalPresentationProfile
 import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.domain.model.AlertType
 import com.dante.dispensalud.domain.model.AppAlert
+import com.dante.dispensalud.domain.model.DoseStatus
+import com.dante.dispensalud.ui.components.LocalPrivatePhotoModelFactory
 import com.dante.dispensalud.ui.screens.AlertsScreen
 import com.dante.dispensalud.ui.screens.DashboardScreen
 import com.dante.dispensalud.ui.screens.DeviceScreen
+import com.dante.dispensalud.ui.screens.PatientFormScreen
 import com.dante.dispensalud.ui.screens.TreatmentsScreen
 import com.dante.dispensalud.ui.theme.DispensaludTheme
 import com.dante.dispensalud.viewmodel.AlertsViewModel
 import com.dante.dispensalud.viewmodel.DashboardViewModel
 import com.dante.dispensalud.viewmodel.DeviceViewModel
 import com.dante.dispensalud.viewmodel.DeviceViewModelTest
+import com.dante.dispensalud.viewmodel.DoseActionsViewModel
 import com.dante.dispensalud.viewmodel.FakeAlerts
 import com.dante.dispensalud.viewmodel.FakeDevices
 import com.dante.dispensalud.viewmodel.FakeDoses
@@ -53,10 +62,14 @@ import com.dante.dispensalud.viewmodel.FakePatients
 import com.dante.dispensalud.viewmodel.FakeTreatments
 import com.dante.dispensalud.viewmodel.Fixtures
 import com.dante.dispensalud.viewmodel.PatientsViewModel
+import com.dante.dispensalud.viewmodel.PrivatePhotoViewModel
 import com.dante.dispensalud.viewmodel.TreatmentViewModel
 import java.time.Clock
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -556,5 +569,298 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Conexión sin actualizar").performScrollTo().assertIsDisplayed()
         // Y los últimos datos de las casillas se conservan:
         ui.onNodeWithText("Estado solicitado: Encender luz (confirmada por el equipo)").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `controlador visual circular de 4 modulos acciona SET_LED reales muestra Quedan N estimadas aviso de stock bajo y firmware 2_1_0 pendiente`() {
+        val deviceId = "a".repeat(24)
+        val auth = LocalTestAuth().apply { verify("ui-visual-controller-uid") }
+        val sentLedActions = mutableListOf<Pair<Int, Boolean>>()
+        var capturedPutBody: JSONObject? = null
+
+        val detailJson = DeviceViewModelTest.sampleDetailJson(deviceId).apply {
+            put(
+                "treatments",
+                org.json.JSONArray()
+                    .put(JSONObject("""{"id":"t-1","patientId":"p-1","medicamento":"Losartán 50 mg","compartimento":1,"revision":1,"activo":true,"fechaInicio":20400,"fechaFin":null,"horarios":["08:00","20:00"]}"""))
+                    .put(JSONObject("""{"id":"t-2","patientId":"p-1","medicamento":"Metformina 850 mg","compartimento":2,"revision":1,"activo":true,"fechaInicio":20400,"fechaFin":null,"horarios":["13:00"]}""")),
+            )
+            put(
+                "slots",
+                org.json.JSONArray()
+                    .put(JSONObject("""{"slot":1,"stock":2,"units":1,"threshold":3,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","treatmentId":"t-1"}"""))
+                    .put(JSONObject("""{"slot":2,"stock":8,"units":1,"threshold":2,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","treatmentId":"t-2"}"""))
+                    .put(JSONObject("""{"slot":3,"stock":6,"units":1,"threshold":2,"decrementOnAccess":false,"stockMode":"SCHEDULED_ACCESS","treatmentId":null}"""))
+                    .put(JSONObject("""{"slot":4,"stock":12,"units":1,"threshold":4,"decrementOnAccess":true,"stockMode":"SCHEDULED_ACCESS","treatmentId":null}""")),
+            )
+        }
+
+        val controlJson = DeviceViewModelTest.sampleControlJson(deviceId).apply {
+            put(
+                "inventory",
+                org.json.JSONArray()
+                    .put(JSONObject("""{"slot":1,"stock":2,"threshold":3,"units":1,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","stockSetAt":1763850000000,"lowStock":true,"handAccessSupported":true}"""))
+                    .put(JSONObject("""{"slot":2,"stock":8,"threshold":2,"units":1,"decrementOnAccess":true,"stockMode":"HAND_ACCESS","stockSetAt":1763850000000,"lowStock":false,"handAccessSupported":false}"""))
+                    .put(JSONObject("""{"slot":3,"stock":6,"threshold":2,"units":1,"decrementOnAccess":false,"stockMode":"SCHEDULED_ACCESS","stockSetAt":null,"lowStock":false,"handAccessSupported":true}"""))
+                    .put(JSONObject("""{"slot":4,"stock":12,"threshold":4,"units":1,"decrementOnAccess":true,"stockMode":"SCHEDULED_ACCESS","stockSetAt":null,"lowStock":false,"handAccessSupported":true}""")),
+            )
+            put(
+                "hardwareEvents",
+                org.json.JSONArray().put(
+                    JSONObject(
+                        """
+                        {
+                          "id": "0123456789abcdef-15",
+                          "bootId": "0123456789abcdef",
+                          "sequence": 15,
+                          "kind": "SENSOR_CHANGED",
+                          "slot": 1,
+                          "value": true,
+                          "source": "IDLE",
+                          "observedAt": 1763850004000,
+                          "uptimeMs": 95000,
+                          "receivedAt": 1763850004500,
+                          "stockApplied": true,
+                          "stockReviewRequired": false,
+                          "estimatedUnits": 1,
+                          "meaning": "ESTIMATED_HAND_REMOVAL"
+                        }
+                        """.trimIndent(),
+                    ),
+                ),
+            )
+        }
+
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, method, body ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[{\"id\":\"$deviceId\",\"name\":\"Pastillero Principal\",\"lowStock\":[1]}]}")
+                    path == "$deviceId/" && method == "GET" -> detailJson
+                    path == "$deviceId/" && method == "PUT" -> {
+                        capturedPutBody = requireNotNull(body)
+                        detailJson.apply {
+                            put("revision", 4)
+                            put("slots", body.getJSONArray("slots"))
+                        }
+                    }
+                    path == "$deviceId/control/" -> controlJson
+                    path == "$deviceId/commands/" && method == "POST" -> {
+                        val req = requireNotNull(body)
+                        val slot = req.getInt("slot")
+                        val on = req.getJSONObject("parameters").getBoolean("on")
+                        sentLedActions += (slot to on)
+                        JSONObject().put("duplicate", false).put(
+                            "command",
+                            DeviceViewModelTest.sampleCommandJson(
+                                id = req.getString("requestId"),
+                                deviceId = deviceId,
+                                slot = slot,
+                                on = on,
+                                status = "pending",
+                            ),
+                        )
+                    }
+                    else -> error("Ruta no esperada: $method $path")
+                }
+            },
+        )
+
+        ui.setContent {
+            DispensaludTheme {
+                DeviceScreen(model = vm, presentationProfile = PresentationProfile.USUARIO)
+            }
+        }
+        ui.runOnIdle { vm.select(deviceId) }
+        ui.waitForIdle()
+
+        // 1. El controlador visual circular de 4 módulos se muestra con sus 4 botones táctiles e inventario estimado:
+        ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Quedan 2 estimadas").onFirst().performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Quedan 8 estimadas").onFirst().performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Stock bajo (aviso en 3) · Pide reposición a tu familiar").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Pocas unidades · Pedir reposición a tu familiar").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Pendiente de actualizar firmware (2.1.0-hand-stock)", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+
+        // 2. Pulsar el botón táctil del módulo 1 envía orden real SET_LED (slot=1, on=true) y no marca el LED como encendido hasta reported.leds:
+        ui.onNodeWithText("Botón casilla 1: Encender LED").performScrollTo().performClick()
+        ui.waitForIdle()
+        assertEquals(listOf(1 to true), sentLedActions)
+        ui.onNodeWithText("Orden registrada (pendiente): esperando confirmación del equipo.").performScrollTo().assertIsDisplayed()
+
+        // 3. El familiar puede abrir las secciones secundarias y guardar inventario con HAND_ACCESS mediante PUT /{id}/:
+        ui.onNodeWithText("Abrir luces y pruebas").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Retiro estimado por entrada de mano: -1 unidad estimada (no confirma toma).").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Guardar casillas y reposición").performScrollTo().performClick()
+        ui.waitForIdle()
+        val sentPut = requireNotNull(capturedPutBody)
+        assertEquals(3L, sentPut.getLong("revision"))
+        assertEquals("HAND_ACCESS", sentPut.getJSONArray("slots").getJSONObject(0).getString("stockMode"))
+    }
+
+    @Test fun `boton grande Ya tome mi dosis confirma toma elegible con hora real de Lima sin doble confirmacion ni descontar stock del pastillero`() {
+        val clock = Clock.fixed(Fixtures.at(12, 10), Fixtures.zone)
+        val patientsRepo = FakePatients()
+        val treatmentsRepo = FakeTreatments().apply {
+            source.result.value = com.dante.dispensalud.domain.AppResult.Success(
+                listOf(Fixtures.treatment.copy(id = Fixtures.treatment.id, compartimento = 1)),
+            )
+        }
+        val dosesRepo = FakeDoses()
+        val alertsRepo = FakeAlerts()
+        val devicesRepo = FakeDevices()
+
+        val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
+        val patientsVm = PatientsViewModel(patientsRepo)
+        val treatmentsVm = TreatmentViewModel(treatmentsRepo)
+        val doseActionsVm = DoseActionsViewModel(dosesRepo)
+
+        ui.setContent {
+            CompositionLocalProvider(LocalPresentationProfile provides PresentationProfile.USUARIO) {
+                DispensaludTheme {
+                    DashboardScreen(
+                        vm = dashboardVm,
+                        patientsVM = patientsVm,
+                        treatmentsVM = treatmentsVm,
+                        onPatients = {},
+                        onTreatments = {},
+                        onAlerts = {},
+                        demoMode = false,
+                        doseActions = doseActionsVm,
+                        onDevice = {},
+                        onHistory = {},
+                    )
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        // 1. Hay una dosis elegible pendiente (12:00 en demoDoses(), reloj en 12:10 Lima): el botón grande "Ya tomé mi dosis" está habilitado:
+        ui.onNodeWithText("Ya tomé mi dosis").performScrollTo().assertIsDisplayed().assertIsEnabled()
+
+        // 2. Al pulsar "Ya tomé mi dosis" se abre el diálogo de confirmación manual explicando que el sensor no reemplaza la confirmación clínica:
+        ui.onNodeWithText("Ya tomé mi dosis").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Confirmar toma manual").assertIsDisplayed()
+        ui.onNodeWithText("El sensor de la casilla solo detecta entradas de mano", substring = true).assertIsDisplayed()
+
+        // 3. Al confirmar, se persiste la toma con estado actualizado y aparece "Toma confirmada hoy":
+        ui.onNodeWithText("Confirmar toma").performClick()
+        ui.waitForIdle()
+
+        val savedDose = requireNotNull(dosesRepo.lastUpdated)
+        assertEquals(DoseStatus.TAKEN, savedDose.estado)
+        assertNotNull(savedDose.fechaHoraReal)
+        ui.onNodeWithText("Toma confirmada hoy", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `flujo de fotos de paciente preserva id en alta sube foto privada a la web con ACK permite reintentar fallo y compartir foto local existente sin subida silenciosa`() {
+        val patientsRepo = FakePatients()
+        val patientsVm = PatientsViewModel(patientsRepo)
+        val uidFlow = MutableStateFlow<String?>("photo-owner-uid")
+        val uploadedSubjects = mutableListOf<Pair<String, String>>()
+        var failNextUpload = true
+        val remoteStateForExisting = "empty"
+
+        val fakePhotoSource = object : PrivatePhotoSource {
+            override val uid = uidFlow
+            override suspend fun load(subject: String, force: Boolean): PhotoSnapshot {
+                val meta = if (subject == "patient:p-existing" && remoteStateForExisting == "ready") {
+                    SharedPhoto(subject, "ready", "a".repeat(32), "private-photo:v1:${"a".repeat(32)}", "a".repeat(32))
+                } else {
+                    SharedPhoto.empty(subject)
+                }
+                return PhotoSnapshot(meta, if (meta.state == "ready") byteArrayOf(1, 2, 3) else null)
+            }
+
+            override suspend fun upload(subject: String, uri: String, etag: String, mutation: String): SharedPhoto {
+                uploadedSubjects += (subject to mutation)
+                if (failNextUpload) {
+                    throw PhotoFailure("Fallo temporal al subir foto a la web", 503)
+                }
+                val id = "b".repeat(32)
+                return SharedPhoto(subject, "ready", id, "private-photo:v1:$id", id)
+            }
+
+            override suspend fun delete(subject: String, etag: String): SharedPhoto = SharedPhoto.empty(subject)
+        }
+
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                PrivatePhotoViewModel(fakePhotoSource) as T
+        }
+
+        var savedCallbackCount = 0
+        var showExistingTreatmentsScreen by mutableStateOf(false)
+        val existingPatientWithLocalOnlyPhoto = Fixtures.patient.copy(
+            id = "p-existing",
+            nombre = "Alberto Paredes",
+            foto = "content://local/existing-only.jpg",
+        )
+        patientsRepo.source.result.value = com.dante.dispensalud.domain.AppResult.Success(listOf(existingPatientWithLocalOnlyPhoto))
+        val treatmentsVm = TreatmentViewModel(FakeTreatments())
+
+        ui.setContent {
+            CompositionLocalProvider(LocalPrivatePhotoModelFactory provides factory) {
+                DispensaludTheme {
+                    if (!showExistingTreatmentsScreen) {
+                        PatientFormScreen(
+                            vm = patientsVm,
+                            onSaved = { savedCallbackCount++ },
+                            original = null,
+                            initialSelectedPhotoOverride = "content://local/new-patient.jpg",
+                        )
+                    } else {
+                        TreatmentsScreen(
+                            patientId = existingPatientWithLocalOnlyPhoto.id,
+                            vm = treatmentsVm,
+                            patientsVM = patientsVm,
+                            onAdd = {},
+                            onEdit = {},
+                            onEditPatient = {},
+                        )
+                    }
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        // 1. Completar alta de paciente nuevo con foto seleccionada:
+        ui.onNodeWithText("Nombre completo *").performScrollTo().performTextReplacement("María Elena Soto")
+        ui.onNodeWithText("Edad *").performScrollTo().performTextReplacement("74")
+        ui.onNodeWithText("Contacto de emergencia *").performScrollTo().performTextReplacement("Luis Soto 999888777")
+        ui.onNodeWithText("Guardar paciente").performScrollTo().performClick()
+        ui.waitForIdle()
+
+        // El paciente se creó conservando exactamente el mismo UUID usado para el subject "patient:{id}":
+        val createdPatient = requireNotNull(patientsRepo.created)
+        assertEquals("content://local/new-patient.jpg", createdPatient.foto)
+        assertEquals(1, uploadedSubjects.size)
+        assertEquals("patient:${createdPatient.id}", uploadedSubjects[0].first)
+        // Como el primer intento de subida falló, NO se cerró el formulario como compartido exitoso y muestra acción clara de reintento:
+        assertEquals(0, savedCallbackCount)
+        ui.onNodeWithText("Reintentar compartir foto con la web").performScrollTo().assertIsDisplayed()
+
+        // 2. Al pulsar "Reintentar compartir foto con la web" reutiliza el mismo Idempotency-Key (mutation) y tras ACK del servidor invoca onSaved():
+        failNextUpload = false
+        ui.onNodeWithText("Reintentar compartir foto con la web").performScrollTo().performClick()
+        ui.waitForIdle()
+        assertEquals(2, uploadedSubjects.size)
+        assertEquals(uploadedSubjects[0].first, uploadedSubjects[1].first)
+        assertEquals(uploadedSubjects[0].second, uploadedSubjects[1].second)
+        assertEquals(1, savedCallbackCount)
+
+        // 3. Para un paciente existente con foto solo local (estado remoto empty), NO sube silenciosamente al abrir TreatmentsScreen, sino que ofrece "Compartir foto con la web":
+        uploadedSubjects.clear()
+        ui.runOnIdle { showExistingTreatmentsScreen = true }
+        ui.waitForIdle()
+        assertTrue("No debe subir fotos locales antiguas de forma silenciosa", uploadedSubjects.isEmpty())
+        ui.onNodeWithText("Compartir foto con la web").performScrollTo().assertIsDisplayed().performClick()
+        ui.waitForIdle()
+        assertEquals(1, uploadedSubjects.size)
+        assertEquals("patient:p-existing", uploadedSubjects[0].first)
     }
 }

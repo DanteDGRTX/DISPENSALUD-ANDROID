@@ -289,14 +289,28 @@ private fun ElderDashboardContent(
                 val duePendingDose = data.dosisDelDia.firstOrNull {
                     it.estado == DoseStatus.PENDING && !it.fechaHoraProgramada.isAfter(now)
                 }
+                val latestConfirmedToday = data.dosisDelDia
+                    .filter { it.estado in setOf(DoseStatus.TAKEN, DoseStatus.LATE) }
+                    .maxByOrNull { it.fechaHoraReal ?: it.fechaHoraProgramada }
 
-                // 1. Protagonist Card: Próximo recordatorio
+                // 1. Protagonist Card: Próximo recordatorio + Botón grande "Ya tomé mi dosis"
                 SectionTitle("Próximo recordatorio")
                 DsCard(
                     glow = true,
                     borderColor = DispensaludColors.Primary,
                     contentPadding = PaddingValues(22.dp),
                 ) {
+                    if (latestConfirmedToday != null) {
+                        val confirmedMed = treatmentMap[latestConfirmedToday.treatmentId]?.medicamento ?: "Medicamento"
+                        val confirmedTime = Formats.time(latestConfirmedToday.fechaHoraReal ?: latestConfirmedToday.fechaHoraProgramada)
+                        val confirmedLabel = if (latestConfirmedToday.estado == DoseStatus.LATE) "Toma tardía confirmada" else "Toma confirmada"
+                        StatusBadge(
+                            text = "$confirmedLabel hoy · $confirmedMed ($confirmedTime)",
+                            color = DispensaludColors.Success,
+                            icon = Icons.Outlined.CheckCircle,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                     if (next == null && duePendingDose == null) {
                         Text(
                             "No hay próximos recordatorios programados",
@@ -348,13 +362,40 @@ private fun ElderDashboardContent(
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
+                        Spacer(Modifier.height(14.dp))
                         if (duePendingDose != null && doseActions != null) {
-                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                "Retirar la pastilla del pastillero solo estima el stock. Pulsa el botón para confirmar tu toma:",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
+                                color = DispensaludColors.TextSecondary,
+                            )
+                            Spacer(Modifier.height(10.dp))
                             PrimaryButton(
-                                text = "Registrar toma",
+                                text = "Ya tomé mi dosis",
                                 onClick = { recordingDose = duePendingDose to false },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                                 icon = Icons.Outlined.CheckCircle,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            SecondaryButton(
+                                text = "Registrar omisión",
+                                onClick = { recordingDose = duePendingDose to true },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                icon = Icons.Outlined.HighlightOff,
+                            )
+                        } else if (doseActions != null) {
+                            PrimaryButton(
+                                text = "Ya tomé mi dosis",
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                                icon = Icons.Outlined.Schedule,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Se habilitará al llegar el horario programado (${Formats.time(featuredDose.fechaHoraProgramada)}).",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp),
+                                color = DispensaludColors.TextSecondary,
                             )
                         }
                     }

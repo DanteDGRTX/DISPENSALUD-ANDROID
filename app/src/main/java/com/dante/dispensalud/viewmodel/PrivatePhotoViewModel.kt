@@ -10,6 +10,7 @@ data class PrivatePhotoState(
     val uid:String?=null,val metadata:SharedPhoto=SharedPhoto.empty("profile"),val bytes:ByteArray?=null,
     val busy:Boolean=false,val blocked:Boolean=true,val message:String="Cargando referencia compartida…",
     val confirmedMutation:String?=null,
+    val failedMutation:String?=null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -35,11 +36,23 @@ class PrivatePhotoViewModel(private val repository:PrivatePhotoSource):ViewModel
                     owner=uid
                     if(mutable.value.uid!=uid || mutable.value.metadata.subject!=subject)
                         mutable.value=PrivatePhotoState(uid=uid,metadata=SharedPhoto.empty(subject))
-                    while(isActive) { if(!mutable.value.busy)read(uid,subject,false);delay(15000) }
+                    while(isActive) { if(operation?.isActive!=true && !mutable.value.busy)read(uid,subject,false);delay(15000) }
                 }
         }
     }
-    fun open(subject:String) { target.value=subject }
+    fun open(subject:String) {
+        if (target.value != subject) {
+            val currentUid = repository.uid.value
+            if (currentUid != null && (owner == null || owner == currentUid)) {
+                owner = currentUid
+                mutable.update {
+                    if (it.uid == currentUid && it.metadata.subject == subject) it
+                    else PrivatePhotoState(uid = currentUid, metadata = SharedPhoto.empty(subject), blocked = false)
+                }
+            }
+            target.value = subject
+        }
+    }
     private fun current(uid:String,subject:String)=repository.uid.value==uid && target.value==subject && owner==uid
     private suspend fun read(uid:String,subject:String,force:Boolean) {
         if(!current(uid,subject))return
@@ -53,31 +66,33 @@ class PrivatePhotoViewModel(private val repository:PrivatePhotoSource):ViewModel
         catch(error:Exception) { if(current(uid,subject))mutable.update { it.copy(blocked=true,bytes=null,message=(error as? PhotoFailure)?.detail?:"No se pudo conectar. Reintenta.") } }
         finally { if(current(uid,subject))mutable.update { it.copy(busy=false) } }
     }
-    private fun act(block:suspend (String,String)->Unit) {
-        if(mutable.value.busy || operation?.isActive==true)return
+    private fun act(mutationId:String?=null,block:suspend (String,String)->Unit) {
+        if(operation?.isActive==true)return
         val uid=repository.uid.value ?: return
         val subject=target.value ?: return
+        if(owner==null)owner=uid
         if(!current(uid,subject))return
-        mutable.update { it.copy(busy=true) }
+        mutable.update { it.copy(busy=true,failedMutation=null) }
         operation=viewModelScope.launch {
             try { block(uid,subject) }
             catch(cancelled:CancellationException) { throw cancelled }
             catch(error:Exception) { if(current(uid,subject))mutable.update { it.copy(blocked=it.blocked || (error as? PhotoFailure)?.status==409,
+                failedMutation=mutationId,
                 message=(error as? PhotoFailure)?.detail?:"No se pudo completar. La selección se conserva para reintentar.") } }
             finally { if(current(uid,subject))mutable.update { it.copy(busy=false) } }
         }
     }
     fun refresh()=act { uid,subject -> read(uid,subject,true) }
-    fun upload(uri:String,mutation:String)=act { uid,subject ->
+    fun upload(uri:String,mutation:String)=act(mutationId=mutation) { uid,subject ->
         val result=repository.upload(subject,uri,mutable.value.metadata.etag,mutation)
-        if(current(uid,subject))mutable.update { it.copy(metadata=result,bytes=null,blocked=false,confirmedMutation=mutation,message="Foto compartida y confirmada.") }
+        if(current(uid,subject))mutable.update { it.copy(metadata=result,bytes=null,blocked=false,confirmedMutation=mutation,failedMutation=null,message="Foto compartida con la web y confirmada.") }
         try { val preview=repository.load(subject);if(current(uid,subject))mutable.update { it.copy(bytes=preview.bytes) } }
         catch(cancelled:CancellationException) { throw cancelled }
         catch(_:Exception) { /* A preview failure does not undo the confirmed upload. */ }
     }
-    fun delete(mutation:String)=act { uid,subject ->
+    fun delete(mutation:String)=act(mutationId=mutation) { uid,subject ->
         val result=repository.delete(subject,mutable.value.metadata.etag)
-        if(current(uid,subject))mutable.update { it.copy(metadata=result,bytes=null,confirmedMutation=mutation,message="Foto compartida eliminada. La copia local se conserva.") }
+        if(current(uid,subject))mutable.update { it.copy(metadata=result,bytes=null,confirmedMutation=mutation,failedMutation=null,message="Foto compartida eliminada. La copia local se conserva.") }
     }
     class Factory @Inject constructor(private val repository:PrivatePhotoRepository):ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T {

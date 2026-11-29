@@ -105,7 +105,27 @@ data class DispenserHardwareEvent(
     val observedAt: Long?,
     val uptimeMs: Long,
     val receivedAt: Long,
+    val stockApplied: Boolean = false,
+    val stockReviewRequired: Boolean = false,
+    val estimatedUnits: Int = 0,
+    val meaning: String? = null,
 )
+
+data class DispenserSlotInventory(
+    val slot: Int,
+    val stock: Int,
+    val threshold: Int,
+    val units: Int,
+    val decrementOnAccess: Boolean,
+    val stockMode: String,
+    val stockSetAt: Long,
+    val lowStock: Boolean,
+    val handAccessSupported: Boolean,
+) {
+    val isHandAccessMode: Boolean get() = stockMode == "HAND_ACCESS"
+    val handAccessPendingFirmware: Boolean
+        get() = isHandAccessMode && decrementOnAccess && !handAccessSupported
+}
 
 data class DispenserControl(
     val schema: Int,
@@ -126,9 +146,11 @@ data class DispenserControl(
     val expectedLatencyMs: Long = 25_000L,
     val gpioFeedback: String = "REPORTED_OUTPUT_NOT_PHYSICAL_PROOF",
     val syncedAtElapsedMs: Long = 0L,
+    val inventory: Map<Int, DispenserSlotInventory> = emptyMap(),
 ) {
     val canControlRole: Boolean get() = role in setOf("owner", "caregiver")
     val isProtocol2: Boolean get() = protocol == 2
+    val supportsHandAccessEstimate: Boolean get() = "HAND_ACCESS_ESTIMATE" in capabilities
 
     /** Calcula la hora del servidor anclada al tiempo monótono transcurrido desde la última respuesta válida. */
     fun effectiveServerNow(currentElapsedMs: Long = syncedAtElapsedMs): Long =
@@ -267,7 +289,8 @@ data class DispenserCommandDraft(
 object DeviceContract {
     private val validRoles = setOf("owner", "caregiver", "viewer")
     private val validConnectionStatuses = setOf("online", "offline", "unknown")
-    private val validCapabilities = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "HARDWARE_EVENTS")
+    private val validCapabilities = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "HARDWARE_EVENTS", "HAND_ACCESS_ESTIMATE")
+    private val validStockModes = setOf("SCHEDULED_ACCESS", "HAND_ACCESS")
     private val validLedOrigins = setOf("IDLE", "REMINDER", "REMOTE", "TEST", "BUTTON_TEST", "SAFETY")
     private val validTelemetryErrors = setOf("HARDWARE_LOG_FULL", "HARDWARE_STORAGE_ERROR")
     private val validCommandActions = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE")
@@ -299,6 +322,12 @@ object DeviceContract {
         slots.forEach { s ->
             s.getInt("stock"); s.getInt("units"); s.getInt("threshold"); s.getBoolean("decrementOnAccess")
             if (!s.isNull("treatmentId")) s.getString("treatmentId")
+            if (s.has("stockSetAt") && !s.isNull("stockSetAt")) require(s.getLong("stockSetAt") >= 0)
+            if (s.has("stockMode") && !s.isNull("stockMode")) {
+                val mode = s.getString("stockMode")
+                require(mode in validStockModes)
+                require(mode != "HAND_ACCESS" || s.getInt("units") == 1)
+            }
         }
         d.getJSONArray("patients").objects().forEach { it.getString("id"); it.getString("name") }
         d.getJSONArray("treatments").objects().forEach { t ->
@@ -490,6 +519,14 @@ object DeviceContract {
             require(uptimeMs >= 0)
             val receivedAt = e.getLong("receivedAt")
             require(receivedAt > 0)
+            val stockApplied = if (e.has("stockApplied") && !e.isNull("stockApplied")) e.getBoolean("stockApplied") else false
+            val stockReviewRequired = if (e.has("stockReviewRequired") && !e.isNull("stockReviewRequired")) e.getBoolean("stockReviewRequired") else false
+            val estimatedUnits = if (e.has("estimatedUnits") && !e.isNull("estimatedUnits")) {
+                e.getInt("estimatedUnits").also { require(it in 0..1) }
+            } else 0
+            val meaning = e.optNullableString("meaning")?.also {
+                require(it == "ESTIMATED_HAND_REMOVAL")
+            }
             DispenserHardwareEvent(
                 id = id,
                 bootId = bootId,
@@ -501,7 +538,46 @@ object DeviceContract {
                 observedAt = observedAt,
                 uptimeMs = uptimeMs,
                 receivedAt = receivedAt,
+                stockApplied = stockApplied,
+                stockReviewRequired = stockReviewRequired,
+                estimatedUnits = estimatedUnits,
+                meaning = meaning,
             )
+        }
+
+        val inventory = if (result.has("inventory") && !result.isNull("inventory")) {
+            val invArr = result.getJSONArray("inventory").objects()
+            require(invArr.size == 4) { "El inventario de control debe incluir exactamente 4 casillas" }
+            require(invArr.map { it.getInt("slot") } == listOf(1, 2, 3, 4)) { "Casillas de inventario deben ir de 1 a 4" }
+            invArr.associate { row ->
+                val slotNum = row.getInt("slot")
+                val stock = row.getInt("stock").also { require(it in 0..10_000) }
+                val threshold = row.getInt("threshold").also { require(it in 0..10_000) }
+                val units = row.getInt("units").also { require(it in 1..100) }
+                val decrementOnAccess = row.getBoolean("decrementOnAccess")
+                val stockMode = row.getString("stockMode").also {
+                    require(it in validStockModes)
+                    require(it != "HAND_ACCESS" || units == 1)
+                }
+                val stockSetAt = if (row.has("stockSetAt") && !row.isNull("stockSetAt")) {
+                    row.getLong("stockSetAt").also { require(it >= 0L) }
+                } else 0L
+                val lowStock = row.getBoolean("lowStock")
+                val handAccessSupported = row.getBoolean("handAccessSupported")
+                slotNum to DispenserSlotInventory(
+                    slot = slotNum,
+                    stock = stock,
+                    threshold = threshold,
+                    units = units,
+                    decrementOnAccess = decrementOnAccess,
+                    stockMode = stockMode,
+                    stockSetAt = stockSetAt,
+                    lowStock = lowStock,
+                    handAccessSupported = handAccessSupported,
+                )
+            }
+        } else {
+            emptyMap()
         }
 
         val pollAfterMs = result.getLong("pollAfterMs")
@@ -530,6 +606,7 @@ object DeviceContract {
             lastSequence = lastSequence,
             expectedLatencyMs = expectedLatencyMs,
             gpioFeedback = gpioFeedback,
+            inventory = inventory,
         )
     }
 }

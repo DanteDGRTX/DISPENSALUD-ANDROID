@@ -258,6 +258,7 @@ private fun ElderDeviceScreenContent(
     val control = state.control
     val detail = state.detail
     val slotAssignments = remember(detail?.toString()) { parseSlotAssignments(detail) }
+    val slotInventories = remember(detail?.toString(), control?.inventory) { parseSlotInventories(detail, control) }
 
     Column(
         Modifier
@@ -447,7 +448,27 @@ private fun ElderDeviceScreenContent(
                 onDismissRetry = model::dismissRetryCommand,
             )
 
-            // 2. Four simple, understandable compartment cards (1..4)
+            // 1b. 3D Circular 4-Module Dispenser Visual Controller
+            val connStatusForController = if (control != null) state.visibleConnectionStatus(nowElapsed) else "unknown"
+            val connLabelForController = when (connStatusForController) {
+                "online" -> "En línea"
+                "stale" -> "Estado sin actualizar"
+                "unknown" -> "Esperando primera conexión"
+                else -> "Sin conexión"
+            }
+            CircularPillboxVisualController(
+                deviceName = deviceName,
+                connectionBadgeText = connLabelForController,
+                control = control,
+                slotInventories = slotInventories,
+                effectiveNow = effectiveNow,
+                busy = state.busy || state.controlBusy,
+                isElderUser = true,
+                buttonHeight = buttonHeight,
+                onSetLed = { slot, on -> model.setLed(slot, on) },
+            )
+
+            // 2. Four simple, understandable compartment cards (1..4) with estimated inventory counter
             Text(
                 "Casillas de tu pastillero (1 a 4)",
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
@@ -463,10 +484,11 @@ private fun ElderDeviceScreenContent(
                 val latestCommand = control?.commandForDesired(slot)
                 val desiredEffectiveStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
                 val assignmentText = slotAssignments[slot] ?: "Sin medicamento asignado"
+                val inventory = slotInventories[slot]
 
                 DsCard(
                     borderColor = when {
-                        reminderActive -> DispensaludColors.Warning
+                        reminderActive || inventory?.isLowStock == true -> DispensaludColors.Warning
                         reportedLed == true -> DispensaludColors.Success
                         else -> DispensaludColors.Border
                     },
@@ -501,6 +523,36 @@ private fun ElderDeviceScreenContent(
                         text = assignmentText,
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 27.sp),
                     )
+                    if (inventory != null && inventory.hasAssignedTreatment) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Quedan ${inventory.stock} estimadas",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+                            color = if (inventory.isLowStock) DispensaludColors.Warning else DispensaludColors.Primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Cada entrada de mano descuenta 1 unidad estimada (no confirma toma).",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                            color = DispensaludColors.TextSecondary,
+                        )
+                        if (inventory.isLowStock) {
+                            Spacer(Modifier.height(6.dp))
+                            StatusBadge(
+                                text = "Pocas unidades · Pedir reposición a tu familiar",
+                                color = DispensaludColors.Warning,
+                                icon = Icons.Outlined.Inventory2,
+                            )
+                        }
+                        if (inventory.handAccessPendingFirmware) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Descuento por mano configurado · Pendiente de actualizar firmware (2.1.0-hand-stock) para operar.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.Warning,
+                            )
+                        }
+                    }
                     if (reminderActive) {
                         Spacer(Modifier.height(8.dp))
                         StatusBadge(
@@ -658,6 +710,50 @@ private fun parseSlotAssignments(detail: JSONObject?): Map<Int, String> {
             "Sin medicamento asignado"
         }
         slotNum to label
+    }
+}
+
+private fun parseSlotInventories(detail: JSONObject?, control: DispenserControl? = null): Map<Int, PillboxSlotInventory> {
+    if (detail == null && (control == null || control.inventory.isEmpty())) return emptyMap()
+    val treatments = detail?.optJSONArray("treatments")?.objects()?.associateBy { it.getString("id") }.orEmpty()
+    val patients = detail?.optJSONArray("patients")?.objects()?.associateBy { it.getString("id") }.orEmpty()
+    val lowStockSet = detail?.optJSONArray("lowStock")?.let { arr ->
+        (0 until arr.length()).map { arr.getInt(it) }.toSet()
+    }.orEmpty()
+    val detailSlots = detail?.optJSONArray("slots")?.objects()?.associateBy { it.getInt("slot") }.orEmpty()
+    val controlInv = control?.inventory.orEmpty()
+    val handSupportedFromCaps = control?.supportsHandAccessEstimate == true
+
+    return (1..4).associateWith { slotNum ->
+        val s = detailSlots[slotNum]
+        val cInv = controlInv[slotNum]
+        val tId = if (s != null && !s.isNull("treatmentId")) s.getString("treatmentId") else null
+        val t = tId?.let { treatments[it] }
+        val p = t?.let { patients[it.getString("patientId")] }
+        val label = if (t != null) {
+            "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
+        } else {
+            "Sin medicamento asignado"
+        }
+        val stock = cInv?.stock ?: s?.optInt("stock", 0) ?: 0
+        val threshold = cInv?.threshold ?: s?.optInt("threshold", 3) ?: 3
+        val units = cInv?.units ?: s?.optInt("units", 1) ?: 1
+        val decrement = cInv?.decrementOnAccess ?: s?.optBoolean("decrementOnAccess", false) ?: false
+        val stockMode = cInv?.stockMode ?: s?.optString("stockMode", "SCHEDULED_ACCESS")?.ifBlank { "SCHEDULED_ACCESS" } ?: "SCHEDULED_ACCESS"
+        val handSupported = cInv?.handAccessSupported ?: handSupportedFromCaps
+        val isLow = cInv?.lowStock ?: (tId != null && (slotNum in lowStockSet || stock <= threshold))
+        PillboxSlotInventory(
+            slot = slotNum,
+            treatmentId = tId,
+            medicineLabel = label,
+            stock = stock,
+            threshold = threshold,
+            units = units,
+            decrementOnAccess = decrement,
+            isLowStock = isLow,
+            stockMode = stockMode,
+            handAccessSupported = handSupported,
+        )
     }
 }
 
@@ -905,27 +1001,33 @@ private fun DispenserControlSection(
         else -> "Usuario de consulta"
     }
 
-    val slotAssignments = remember(detail?.toString()) {
-        if (detail == null) emptyMap()
-        else {
-            val treatments = detail.getJSONArray("treatments").objects().associateBy { it.getString("id") }
-            val patients = detail.getJSONArray("patients").objects().associateBy { it.getString("id") }
-            detail.getJSONArray("slots").objects().associate { s ->
-                val slotNum = s.getInt("slot")
-                val tId = if (s.isNull("treatmentId")) null else s.getString("treatmentId")
-                val t = tId?.let { treatments[it] }
-                val p = t?.let { patients[it.getString("patientId")] }
-                val label = if (t != null) {
-                    "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
-                } else {
-                    "Sin medicamento asignado"
-                }
-                slotNum to label
-            }
-        }
+    val slotAssignments = remember(detail?.toString()) { parseSlotAssignments(detail) }
+    val slotInventories = remember(detail?.toString(), control?.inventory) { parseSlotInventories(detail, control) }
+    val nowElapsedForSummary = android.os.SystemClock.elapsedRealtime()
+    val effectiveNowForSummary = if (control != null) maxOf(state.controlNowMs, control.effectiveServerNow(nowElapsedForSummary)) else 0L
+    val connStatusForSummary = if (control != null) state.visibleConnectionStatus(nowElapsedForSummary) else "unknown"
+    val connLabelForSummary = when (connStatusForSummary) {
+        "online" -> "En línea"
+        "stale" -> "Estado sin actualizar"
+        "unknown" -> "Esperando primera conexión"
+        else -> "Sin conexión"
     }
 
     SectionTitle("Control del dispensador")
+
+    if (!isElderUser) {
+        CircularPillboxVisualController(
+            deviceName = deviceName,
+            connectionBadgeText = connLabelForSummary,
+            control = control,
+            slotInventories = slotInventories,
+            effectiveNow = effectiveNowForSummary,
+            busy = state.busy || state.controlBusy,
+            isElderUser = false,
+            buttonHeight = buttonHeight,
+            onSetLed = onSetLed,
+        )
+    }
 
     // Device & Connection Summary Card
     DsCard(glow = true) {
@@ -1118,10 +1220,11 @@ private fun DispenserControlSection(
             val desiredEffectiveStatus = control.desiredSlotEffectiveStatus(slot, effectiveNow)
             val canControlSlot = control.canSetLed(slot, effectiveNow) && !state.controlBusy && !state.busy
             val assignmentText = slotAssignments[slot] ?: "Compartimento físico $slot de 4"
+            val slotInventory = slotInventories[slot]
 
             DsCard(
                 borderColor = when {
-                    reminderActive -> DispensaludColors.Warning
+                    reminderActive || slotInventory?.isLowStock == true -> DispensaludColors.Warning
                     reportedLed == true -> DispensaludColors.Success
                     else -> DispensaludColors.Border
                 },
@@ -1152,6 +1255,30 @@ private fun DispenserControlSection(
                         },
                         icon = Icons.Outlined.Lightbulb,
                     )
+                }
+
+                if (slotInventory != null && slotInventory.hasAssignedTreatment) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Quedan ${slotInventory.stock} estimadas (umbral de aviso: ${slotInventory.threshold})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (slotInventory.isLowStock) DispensaludColors.Warning else DispensaludColors.Primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (slotInventory.isLowStock) {
+                        StatusBadge(
+                            text = "Pocas unidades · Reponer casilla $slot",
+                            color = DispensaludColors.Warning,
+                            icon = Icons.Outlined.Inventory2,
+                        )
+                    }
+                    if (slotInventory.handAccessPendingFirmware) {
+                        Text(
+                            text = "Descuento por entrada de mano configurado · Pendiente de actualizar firmware (2.1.0-hand-stock).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Warning,
+                        )
+                    }
                 }
 
                 if (reminderActive) {
@@ -1361,6 +1488,20 @@ private fun DispenserControlSection(
                             color = DispensaludColors.TextSecondary,
                         )
                     }
+                    if (event.stockApplied || event.meaning == "ESTIMATED_HAND_REMOVAL") {
+                        Text(
+                            "Retiro estimado por entrada de mano: -${if (event.estimatedUnits > 0) event.estimatedUnits else 1} unidad estimada (no confirma toma).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Primary,
+                        )
+                    }
+                    if (event.stockReviewRequired) {
+                        Text(
+                            "Revisa el stock de la casilla: este acceso de sensor no descontó unidades automáticamente.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Warning,
+                        )
+                    }
                 }
             }
         }
@@ -1430,16 +1571,28 @@ private fun DispenserTestAndDiagnosticsCard(
 
 @Composable
 private fun SlotEditor(slot: JSONObject,treatments: List<JSONObject>,patients: List<JSONObject>,enabled: Boolean,canAssign: Boolean) {
+    val initialStockMode = remember(slot.toString()) {
+        if (slot.has("stockMode") && !slot.isNull("stockMode")) slot.getString("stockMode") else null
+    }
     var stock by rememberSaveable { mutableStateOf(slot.getInt("stock").toString()) }
     var units by rememberSaveable { mutableStateOf(slot.getInt("units").toString()) }
     var threshold by rememberSaveable { mutableStateOf(slot.getInt("threshold").toString()) }
     var automatic by rememberSaveable { mutableStateOf(slot.getBoolean("decrementOnAccess")) }
+    var stockMode by rememberSaveable { mutableStateOf(initialStockMode) }
     var recount by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(slot.optString("treatmentId","")) }
+    val isHandAccess = stockMode == "HAND_ACCESS"
     SideEffect {
-        slot.put("stock",stock.toIntOrNull() ?: -1).put("units",units.toIntOrNull() ?: -1)
-            .put("threshold",threshold.toIntOrNull() ?: -1).put("decrementOnAccess",automatic)
+        val effectiveUnits = if (isHandAccess) 1 else (units.toIntOrNull() ?: -1)
+        val effectiveAuto = if (isHandAccess) true else automatic
+        slot.put("stock",stock.toIntOrNull() ?: -1).put("units",effectiveUnits)
+            .put("threshold",threshold.toIntOrNull() ?: -1).put("decrementOnAccess",effectiveAuto)
             .put("recount",recount).put("treatmentId",selected.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        if (stockMode != null) {
+            slot.put("stockMode", stockMode)
+        } else {
+            slot.remove("stockMode")
+        }
     }
     var expanded by remember { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth()) {
@@ -1455,11 +1608,29 @@ private fun SlotEditor(slot: JSONObject,treatments: List<JSONObject>,patients: L
                 }
             }
             OutlinedTextField(stock,{stock=it;slot.put("stock",it.toIntOrNull()?:-1)},label={Text("Unidades restantes estimadas")},enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            OutlinedTextField(units,{units=it;slot.put("units",it.toIntOrNull()?:-1)},label={Text("Unidades por acceso")},enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+            OutlinedTextField(units,{units=it;slot.put("units",it.toIntOrNull()?:-1)},label={Text("Unidades por acceso")},enabled=enabled&&!isHandAccess,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
             OutlinedTextField(threshold,{threshold=it;slot.put("threshold",it.toIntOrNull()?:-1)},label={Text("Avisar cuando queden")},enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            Row { Checkbox(automatic,{automatic=it;slot.put("decrementOnAccess",it)},enabled=enabled);Text("Descontar stock estimado por acceso") }
-            Row { Checkbox(recount,{recount=it;slot.put("recount",it)},enabled=enabled);Text("He contado o repuesto esta casilla") }
-            Text("El sensor no cuenta pastillas. Corrige la cantidad al reponer.")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = isHandAccess,
+                    onCheckedChange = { checked ->
+                        if (checked) {
+                            stockMode = "HAND_ACCESS"
+                            units = "1"
+                            automatic = true
+                            slot.put("stockMode", "HAND_ACCESS").put("units", 1).put("decrementOnAccess", true)
+                        } else {
+                            stockMode = "SCHEDULED_ACCESS"
+                            slot.put("stockMode", "SCHEDULED_ACCESS")
+                        }
+                    },
+                    enabled = enabled,
+                )
+                Text("Descontar 1 unidad estimada por cada entrada de mano (HAND_ACCESS)")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(automatic,{automatic=it;slot.put("decrementOnAccess",it)},enabled=enabled&&!isHandAccess);Text("Descontar stock estimado por acceso") }
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(recount,{recount=it;slot.put("recount",it)},enabled=enabled);Text("He contado o repuesto esta casilla") }
+            Text("El sensor detecta entradas de la mano y no cuenta pastillas individuales ni confirma ingesta. Puedes cambiar el medicamento o corregir la cantidad al reponer sin borrar el historial anterior.")
         }
     }
 }

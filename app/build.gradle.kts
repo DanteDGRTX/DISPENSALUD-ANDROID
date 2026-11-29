@@ -20,8 +20,8 @@ android {
         applicationId = "com.dante.dispensalud"
         minSdk = 24
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.5.0-elder-user-simple"
+        versionCode = 8
+        versionName = "1.6.0-visual-controller-inventory-photos"
         buildConfigField("String", "PHOTO_API_BASE_URL", "\"https://www.dispensalud.site\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -130,6 +130,7 @@ fun PatientFormScreen(
     onSaved: () -> Unit,
     original: Patient? = null,
     onUpdate: ((Patient) -> Unit)? = null,
+    initialSelectedPhotoOverride: String? = null,
 ) {
     val operation by vm.operationState.collectAsStateWithLifecycle()
     val initialName = original?.nombre.orEmpty()
@@ -137,17 +138,28 @@ fun PatientFormScreen(
     val initialContact = original?.contactoEmergencia.orEmpty()
     val initialNotes = original?.notas.orEmpty()
     val initialPhoto = original?.foto
+    val draftPatientId = rememberSaveable(original?.id) { original?.id ?: com.dante.dispensalud.domain.model.DataConventions.newId() }
+    val photoSubject = "patient:$draftPatientId"
+    val (photoModel, photoState) = rememberPrivatePhotoViewModel(photoSubject)
     var name by rememberSaveable(original?.id) { mutableStateOf(initialName) }
     var age by rememberSaveable(original?.id) { mutableStateOf(initialAge) }
     var contact by rememberSaveable(original?.id) { mutableStateOf(initialContact) }
     var notes by rememberSaveable(original?.id) { mutableStateOf(initialNotes) }
-    var photo by rememberSaveable(original?.id) { mutableStateOf<String?>(initialPhoto) }
+    var photo by rememberSaveable(original?.id, initialSelectedPhotoOverride) {
+        mutableStateOf<String?>(initialSelectedPhotoOverride ?: initialPhoto)
+    }
+    var photoShareMutation by rememberSaveable(original?.id) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
+    var awaitingPhotoUpload by rememberSaveable(original?.id) { mutableStateOf(false) }
+    var localPatientSaved by rememberSaveable(original?.id) { mutableStateOf(false) }
     var error by rememberSaveable(original?.id) { mutableStateOf<String?>(null) }
     var submitted by rememberSaveable(original?.id) { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable(original?.id) { mutableStateOf(false) }
-    val busy = operation.isRunning || submitted
-    val dirty = name != initialName || age != initialAge || contact != initialContact ||
-        notes != initialNotes || photo != initialPhoto
+    val photoUploadBusy = awaitingPhotoUpload && photoState.busy
+    val photoUploadFailed = awaitingPhotoUpload && photoState.failedMutation == photoShareMutation
+    val photoUploadConfirmed = awaitingPhotoUpload && photoState.confirmedMutation == photoShareMutation && photoState.metadata.state == "ready"
+    val busy = operation.isRunning || submitted || photoUploadBusy
+    val dirty = !localPatientSaved && (name != initialName || age != initialAge || contact != initialContact ||
+        notes != initialNotes || photo != initialPhoto)
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -155,12 +167,39 @@ fun PatientFormScreen(
         if (uri != null) try {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             photo = uri.toString()
+            photoShareMutation = java.util.UUID.randomUUID().toString()
+            awaitingPhotoUpload = false
         } catch (_: SecurityException) { error = "No se pudo conservar acceso a la foto. Elige otra imagen local." }
     }
-    OperationEffect(vm.operationState, submitted, onSuccess = { submitted = false; onSaved() }, onError = {
-        submitted = false
-        if (vm.operationState.value == UiState.Empty) error = it.message
-    })
+    LaunchedEffect(photoUploadConfirmed) {
+        if (photoUploadConfirmed) {
+            awaitingPhotoUpload = false
+            onSaved()
+        }
+    }
+    OperationEffect(
+        state = vm.operationState,
+        submitted = submitted,
+        onSuccess = {
+            submitted = false
+            localPatientSaved = true
+            val selectedPhoto = photo
+            val shouldUploadToWeb = !selectedPhoto.isNullOrBlank() &&
+                selectedPhoto != initialPhoto &&
+                photoModel != null &&
+                photoState.uid != null
+            if (shouldUploadToWeb) {
+                awaitingPhotoUpload = true
+                photoModel.upload(selectedPhoto!!, photoShareMutation)
+            } else {
+                onSaved()
+            }
+        },
+        onError = {
+            submitted = false
+            if (vm.operationState.value == UiState.Empty) error = it.message
+        },
+    )
     if (confirmDiscard) {
         DiscardChangesDialog(
             onConfirm = { confirmDiscard = false; onSaved() },
@@ -172,32 +211,83 @@ fun PatientFormScreen(
     }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ScreenHeading(if (original == null) "Agregar paciente" else "Editar paciente", "Los campos con * son obligatorios.")
-        PatientAvatar(name, photo, size = 72.dp)
+        PatientAvatar(name, photo, size = 72.dp, subject = if (photo == initialPhoto && original != null) photoSubject else null)
         SecondaryButton("Elegir foto local", { picker.launch(arrayOf("image/*")) }, enabled = !busy, icon = Icons.Outlined.AddPhotoAlternate)
-        if (photo != null) TextButton(onClick = { photo = null }, enabled = !busy) { Text("Quitar referencia local") }
-        if(original!=null) PrivatePhotoControls("patient:${original.id}",name,localPhoto=photo,allowPick=false)
-        else Text("Guarda el paciente primero; después podrás compartir su foto local.")
-        FormField(name, { name = it; error = null }, "Nombre completo *", !busy)
-        FormField(age, { age = it; error = null }, "Edad *", !busy, KeyboardType.Number, "Entre 0 y 130 años")
-        FormField(contact, { contact = it; error = null }, "Contacto de emergencia *", !busy, hint = "Nombre y teléfono de contacto")
-        FormField(notes, { notes = it; error = null }, "Notas (opcional)", !busy, multiline = true)
+        if (photo != null) {
+            Text(
+                if (photoState.uid != null) {
+                    "La foto elegida se guardará en este teléfono y se compartirá de forma privada con la web tras guardar el paciente."
+                } else {
+                    "La foto elegida se guardará localmente en este teléfono."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.TextSecondary,
+            )
+            TextButton(onClick = { photo = null; awaitingPhotoUpload = false }, enabled = !busy) { Text("Quitar referencia local") }
+        }
+        if (original != null) {
+            PrivatePhotoControls(photoSubject, name, localPhoto = photo, allowPick = false)
+        } else {
+            Text(
+                "Al pulsar Guardar paciente se registrará su identificador y, si elegiste una foto con sesión verificada, se subirá de forma privada a la web.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.TextSecondary,
+            )
+        }
+        if (photoUploadBusy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Paciente guardado. Compartiendo foto privada con la web…", color = DispensaludColors.Primary)
+        }
+        if (photoUploadFailed) {
+            DsCard(borderColor = DispensaludColors.Error) {
+                Text(
+                    "El paciente y su foto local se guardaron en este teléfono, pero no se pudo compartir la foto con la web: ${photoState.message}",
+                    color = DispensaludColors.Error,
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(
+                    text = "Reintentar compartir foto con la web",
+                    onClick = {
+                        val targetUri = photo ?: return@PrimaryButton
+                        photoModel?.upload(targetUri, photoShareMutation)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Outlined.Refresh,
+                    enabled = !photoState.busy,
+                )
+                TextButton(
+                    onClick = { awaitingPhotoUpload = false; onSaved() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !photoState.busy,
+                ) {
+                    Text("Continuar solo con foto local")
+                }
+            }
+        }
+        FormField(name, { name = it; error = null }, "Nombre completo *", !busy && !localPatientSaved)
+        FormField(age, { age = it; error = null }, "Edad *", !busy && !localPatientSaved, KeyboardType.Number, "Entre 0 y 130 años")
+        FormField(contact, { contact = it; error = null }, "Contacto de emergencia *", !busy && !localPatientSaved, hint = "Nombre y teléfono de contacto")
+        FormField(notes, { notes = it; error = null }, "Notas (opcional)", !busy && !localPatientSaved, multiline = true)
         FormError(error)
         if (operation is UiState.Error) OperationErrorText((operation as UiState.Error).error)
-        PrimaryButton("Guardar paciente", {
-            if (busy) return@PrimaryButton
-            error = null
-            try {
-                val patient = validatePatientForm(name, age, contact, photo, notes, original)
-                keyboard?.hide()
-                focus.clearFocus()
-                if (original == null) {
-                    vm.addPatient(patient.nombre, patient.edad, patient.contactoEmergencia, patient.foto, patient.notas)
-                } else {
-                    onUpdate?.invoke(patient)
-                }
-                submitted = true
-            } catch (invalid: IllegalArgumentException) { error = invalid.message }
-        }, Modifier.fillMaxWidth(), Icons.Outlined.Save, loading = busy)
+        if (!localPatientSaved) {
+            PrimaryButton("Guardar paciente", {
+                if (busy) return@PrimaryButton
+                error = null
+                try {
+                    val validated = validatePatientForm(name, age, contact, photo, notes, original)
+                    val patient = if (original == null) validated.copy(id = draftPatientId) else validated
+                    keyboard?.hide()
+                    focus.clearFocus()
+                    if (original == null) {
+                        vm.createPatient(patient)
+                    } else {
+                        (onUpdate ?: vm::updatePatient).invoke(patient)
+                    }
+                    submitted = true
+                } catch (invalid: IllegalArgumentException) { error = invalid.message }
+            }, Modifier.fillMaxWidth(), Icons.Outlined.Save, loading = busy)
+        }
         Spacer(Modifier.height(16.dp))
     }
 }

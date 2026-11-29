@@ -86,6 +86,7 @@ class FakeTreatments : TreatmentRepository {
 class FakeDoses : DoseRepository {
     val source = Source(Fixtures.demoDoses())
     val filters = mutableListOf<HistoryFilter>()
+    var lastUpdated: DoseEvent? = null
     override fun observeAll(filter: HistoryFilter): Flow<AppResult<List<DoseEvent>>> = flow {
         filters += filter
         emitAll(source.flow().map { result ->
@@ -101,7 +102,19 @@ class FakeDoses : DoseRepository {
         })
     }
     override suspend fun create(dose: DoseEvent) = AppResult.Success(Unit)
-    override suspend fun update(dose: DoseEvent) = AppResult.Success(Unit)
+    override suspend fun update(dose: DoseEvent): AppResult<Unit> {
+        lastUpdated = dose
+        return AppResult.Success(Unit)
+    }
+    override suspend fun recordManual(id: String, takenAt: Instant?, omitted: Boolean): AppResult<Unit> {
+        val current = (source.result.value as? AppResult.Success)?.data ?: return AppResult.Success(Unit)
+        val existing = current.find { it.id == id } ?: return AppResult.Success(Unit)
+        val newStatus = if (omitted) DoseStatus.MISSED else DoseStatus.TAKEN
+        val updated = existing.copy(fechaHoraReal = takenAt, estado = newStatus)
+        lastUpdated = updated
+        source.result.value = AppResult.Success(current.map { if (it.id == id) updated else it })
+        return AppResult.Success(Unit)
+    }
 }
 
 class FakeDevices : DeviceRepository {

@@ -90,8 +90,20 @@ class PrivatePhotoRepository @Inject constructor(
     }
     override suspend fun upload(subject: String,uri: String,etag: String,mutation: String): SharedPhoto = withContext(Dispatchers.IO) {
         val uid=account();val image=prepareUpload(context,Uri.parse(uri));check(uid)
-        val result=SharedPhoto.parse(JSONObject(String(request(uid,path(subject),"PUT",image,etag,mutation),Charsets.UTF_8)))
-        changed(uid,subject,result);result
+        val maxAttempts = if (subject.startsWith("patient:")) 3 else 1
+        var lastError: PhotoFailure? = null
+        for (attempt in 0 until maxAttempts) {
+            try {
+                val result=SharedPhoto.parse(JSONObject(String(request(uid,path(subject),"PUT",image,etag,mutation),Charsets.UTF_8)))
+                changed(uid,subject,result);return@withContext result
+            } catch (error: PhotoFailure) {
+                lastError = error
+                if (error.status != 404 || attempt == maxAttempts - 1) throw error
+                delay(900)
+                check(uid)
+            }
+        }
+        throw lastError ?: PhotoFailure("No se pudo subir la foto.")
     }
     override suspend fun delete(subject: String,etag: String): SharedPhoto = withContext(Dispatchers.IO) {
         val uid=account();val result=SharedPhoto.parse(JSONObject(String(request(uid,path(subject),"DELETE",etag=etag),Charsets.UTF_8)));changed(uid,subject,result);result

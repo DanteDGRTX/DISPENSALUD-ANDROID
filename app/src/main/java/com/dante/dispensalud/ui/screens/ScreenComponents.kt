@@ -55,8 +55,11 @@ internal fun PatientDirectory(state: UiState<List<Patient>>, onRetry: () -> Unit
 
 @Composable
 internal fun rememberNow(): Instant {
-    val now by produceState(Instant.now()) {
-        while (true) { value = Instant.now(); delay(30_000) }
+    val now by produceState(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) {
+        while (true) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { delay(30_000) }
+            value = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        }
     }
     return now
 }

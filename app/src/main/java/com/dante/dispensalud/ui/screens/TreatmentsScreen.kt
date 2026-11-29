@@ -36,18 +36,23 @@ fun TreatmentsScreen(patientId: String, vm: TreatmentViewModel, patientsVM: Pati
                 is UiState.Success -> {
                     val patient = currentPatients.data.find { it.id == patientId }
                     if (patient == null) EmptyState("Paciente no disponible", "Vuelve a la lista de pacientes.")
-                    else DsCard {
-                        PatientAvatar(patient.nombre, patient.foto, size = 64.dp, subject = "patient:${patient.id}")
-                        Text(patient.nombre, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
-                        Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
-                        Text("Contacto de emergencia", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                        Text(patient.contactoEmergencia)
-                        if (patient.notas.isNotBlank()) {
-                            Text("Notas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                            Text(patient.notas)
+                    else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            DsCard {
+                                PatientAvatar(patient.nombre, patient.foto, size = 64.dp, subject = "patient:${patient.id}")
+                                Text(patient.nombre, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
+                                Text("${patient.edad} años", color = DispensaludColors.TextSecondary)
+                                Text("Contacto de emergencia", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                                Text(patient.contactoEmergencia)
+                                if (patient.notas.isNotBlank()) {
+                                    Text("Notas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                                    Text(patient.notas)
+                                }
+                                if (onEditPatient != null) SecondaryButton("Editar paciente", onEditPatient,
+                                    Modifier.fillMaxWidth().padding(top=12.dp), Icons.Outlined.Edit)
+                            }
+                            LocalOnlyPatientPhotoWebBanner(patientId = patient.id, localPhoto = patient.foto)
                         }
-                        if (onEditPatient != null) SecondaryButton("Editar paciente", onEditPatient,
-                            Modifier.fillMaxWidth().padding(top=12.dp), Icons.Outlined.Edit)
                     }
                 }
             }
