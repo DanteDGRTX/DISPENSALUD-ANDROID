@@ -151,23 +151,19 @@ fun CircularPillboxVisualController(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
+                Text(
+                    text = deviceName.ifBlank { "Pastillero DispenSalud" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = DispensaludColors.Primary,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = deviceName.ifBlank { "Pastillero DispenSalud" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = DispensaludColors.Primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "OLED · $connectionBadgeText",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = DispensaludColors.TextPrimary,
-                    )
-                }
+                )
+                Text(
+                    text = "OLED · $connectionBadgeText",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DispensaludColors.TextPrimary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 val activeLitSlots = (1..4).filter { reportedLeds[it - 1] }
                 Text(
                     text = when {
@@ -283,39 +279,36 @@ private fun TactileModuleControlTile(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Glowing circular LED indicator dot
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(if (reportedLed == true) moduleColor else moduleColor.copy(alpha = 0.18f))
-                            .border(2.dp, moduleColor, CircleShape),
-                    )
-                    Text(
-                        text = "Módulo $slot",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = if (isElderUser) 20.sp else 18.sp),
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                // Glowing circular LED indicator dot
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (reportedLed == true) moduleColor else moduleColor.copy(alpha = 0.18f))
+                        .border(2.dp, moduleColor, CircleShape),
+                )
                 Text(
-                    text = when {
-                        !hasLinkedDevice -> "Sin equipo vinculado"
-                        reportedLed == true -> "LED encendido"
-                        reportedLed == false -> "LED apagado"
-                        else -> "Sin reporte"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (reportedLed == true) moduleColor else DispensaludColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Módulo $slot",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = if (isElderUser) 20.sp else 18.sp),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
                 )
             }
+            Text(
+                text = when {
+                    !hasLinkedDevice -> "Sin equipo vinculado"
+                    reportedLed == true -> "LED encendido"
+                    reportedLed == false -> "LED apagado"
+                    else -> "Sin reporte"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (reportedLed == true) moduleColor else DispensaludColors.TextSecondary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (!hasLinkedDevice) {
                 Text(

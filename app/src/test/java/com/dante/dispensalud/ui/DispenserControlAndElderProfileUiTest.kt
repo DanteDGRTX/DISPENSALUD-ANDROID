@@ -1003,6 +1003,7 @@ class DispenserControlAndElderProfileUiTest {
         assertEquals(500, sentActions[1].getJSONObject("parameters").getInt("durationMs"))
     }
 
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
     @Test fun `controlador siempre visible en Mi pastillero sin equipo vinculado en Usuario y Cuidador con 4 casillas y 4 botones deshabilitados sin inventar datos ni emitir POST`() {
         val auth = LocalTestAuth().apply { verify("unlinked-uid") }
         val networkCalls = mutableListOf<String>()
@@ -1019,29 +1020,50 @@ class DispenserControlAndElderProfileUiTest {
         )
 
         var currentProfile by mutableStateOf(PresentationProfile.USUARIO)
+        var currentFontScale by mutableFloatStateOf(1.0f)
         ui.setContent {
-            DispensaludTheme {
-                DeviceScreen(model = vm, presentationProfile = currentProfile)
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale = currentFontScale),
+            ) {
+                DispensaludTheme {
+                    DeviceScreen(model = vm, presentationProfile = currentProfile)
+                }
             }
         }
         ui.waitForIdle()
 
-        // 1. En perfil Usuario sin dispositivos vinculados:
-        ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
-        ui.onAllNodesWithText("Sin equipo vinculado", substring = true).onFirst().performScrollTo().assertIsDisplayed()
-        for (slot in 1..4) {
-            ui.onNodeWithText("Módulo $slot").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithText("Botón casilla $slot: Encender LED").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        // 1. En perfil Usuario sin dispositivos vinculados (probando 320dp y fontScale 1.0 y 2.0 sin superposición en cabecera OLED):
+        for (fs in listOf(1.0f, 2.0f)) {
+            ui.runOnIdle { currentFontScale = fs }
+            ui.waitForIdle()
+            ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
+            val oledNode = ui.onNodeWithText("OLED · Sin equipo vinculado").performScrollTo().assertIsDisplayed()
+                .assertNoTextOverflowAndWithinRoot("OLED badge fontScale=$fs")
+                .fetchSemanticsNode()
+            val helperNode = ui.onNodeWithText("Vincula o selecciona un pastillero para consultar inventario y activar controles.").performScrollTo().assertIsDisplayed()
+                .fetchSemanticsNode()
+            assertTrue(
+                "OLED · Sin equipo vinculado no debe superponerse con el subtítulo a fontScale=$fs",
+                oledNode.boundsInRoot.bottom <= helperNode.boundsInRoot.top + 2f,
+            )
+            for (slot in 1..4) {
+                ui.onNodeWithText("Módulo $slot").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("Botón casilla $slot: Encender LED").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            }
         }
         assertEquals(0, ui.onAllNodesWithText("Quedan", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, ui.onAllNodesWithText("Losartán", substring = true).fetchSemanticsNodes().size)
         assertTrue("No debe emitir llamadas POST ni control/", networkCalls.none { it.startsWith("POST") || it.contains("control/") })
 
         // 2. En perfil Cuidador sin dispositivos vinculados: también muestra el controlador con sus 4 módulos y 4 botones deshabilitados:
-        ui.runOnIdle { currentProfile = PresentationProfile.CUIDADOR }
+        ui.runOnIdle {
+            currentProfile = PresentationProfile.CUIDADOR
+            currentFontScale = 2.0f
+        }
         ui.waitForIdle()
         ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
-        ui.onAllNodesWithText("Sin equipo vinculado", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("OLED · Sin equipo vinculado").performScrollTo().assertIsDisplayed()
+            .assertNoTextOverflowAndWithinRoot("OLED badge Cuidador fontScale=2.0")
         for (slot in 1..4) {
             ui.onNodeWithText("Módulo $slot").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("Botón casilla $slot: Encender LED").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
