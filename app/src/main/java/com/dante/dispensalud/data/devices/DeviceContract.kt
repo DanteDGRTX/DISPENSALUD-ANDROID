@@ -24,6 +24,20 @@ data class DispenserConnection(
     }
 }
 
+data class DispenserBuzzerState(
+    val active: Boolean,
+    val output: Boolean,
+    val source: String,
+    val activeSlots: List<Boolean>,
+    val testUntil: Long?,
+) {
+    val audibleSlots: List<Int>
+        get() = (1..4).filter { slot -> activeSlots.getOrNull(slot - 1) == true }
+
+    fun isTestActive(nowMs: Long): Boolean =
+        source == "TEST" && (testUntil == null || testUntil > nowMs)
+}
+
 data class DispenserReported(
     val leds: List<Boolean>,
     val sensors: List<Boolean?>,
@@ -37,6 +51,9 @@ data class DispenserReported(
     val reportSequence: Long,
     val uptimeMs: Long,
     val receivedAt: Long,
+    val activeOccurrences: List<String?> = listOf(null, null, null, null),
+    val reminderSilenced: List<Boolean> = listOf(false, false, false, false),
+    val buzzer: DispenserBuzzerState? = null,
 ) {
     fun isTestModeActive(serverNow: Long): Boolean = testModeUntil != null && testModeUntil > serverNow
 }
@@ -87,7 +104,16 @@ data class DispenserCommand(
         if (!isTerminal && nowMs >= expiresAt && resultCode == null) "NO_CONFIRMATION" else resultCode
 
     val requestedLedOn: Boolean?
-        get() = if (action == "SET_LED" && parameters.has("on") && !parameters.isNull("on")) parameters.getBoolean("on") else null
+        get() = when (action) {
+            "SET_LED" -> if (parameters.has("on") && !parameters.isNull("on")) parameters.getBoolean("on") else null
+            "SILENCE_REMINDER" -> false
+            else -> null
+        }
+
+    val requestedOccurrenceId: String?
+        get() = if (action == "SILENCE_REMINDER" && parameters.has("occurrenceId") && !parameters.isNull("occurrenceId")) {
+            parameters.getString("occurrenceId")
+        } else null
 
     companion object {
         val TERMINAL_STATUSES = setOf("executed", "error", "expired", "superseded")
@@ -166,10 +192,40 @@ data class DispenserControl(
     val hasAnyActiveReminder: Boolean get() = reported?.reminderActive?.any { it } == true
 
     fun supports(capability: String): Boolean = isProtocol2 && capability in capabilities
+    val supportsBuzzerControl: Boolean get() = supports("SILENCE_REMINDER") || supports("BUZZER_TEST")
+    fun isConnectionFreshAt(nowMs: Long = serverNow): Boolean = connection.effectiveStatus(nowMs) == "online"
+
     fun isSlotReminderActive(slot: Int): Boolean = reported?.reminderActive?.getOrNull(slot - 1) == true
+    fun isSlotReminderSilenced(slot: Int): Boolean = reported?.reminderSilenced?.getOrNull(slot - 1) == true
+    fun activeOccurrenceForSlot(slot: Int): String? = reported?.activeOccurrences?.getOrNull(slot - 1)
+
+    /** Casillas actualmente audibles en el buzzer compartido (según reported.buzzer.activeSlots o reminderActive). */
+    val audibleReminderSlots: List<Int>
+        get() {
+            val buzzerSlots = reported?.buzzer?.audibleSlots
+            if (buzzerSlots != null) return buzzerSlots
+            return (1..4).filter { slot -> isSlotReminderActive(slot) && !isSlotReminderSilenced(slot) }
+        }
+
+    fun otherAudibleSlots(excludingSlot: Int): List<Int> =
+        audibleReminderSlots.filter { it != excludingSlot }
 
     fun canSetLed(slot: Int, nowMs: Long = serverNow): Boolean =
         slot in 1..4 && canControlRole && supports("SET_LED") && !isTestModeActiveAt(nowMs) && !isSlotReminderActive(slot)
+
+    fun canSilenceReminder(slot: Int, nowMs: Long = serverNow): Boolean =
+        slot in 1..4 &&
+            canControlRole &&
+            supports("SILENCE_REMINDER") &&
+            isConnectionFreshAt(nowMs) &&
+            isSlotReminderActive(slot) &&
+            !activeOccurrenceForSlot(slot).isNullOrBlank()
+
+    fun canRunBuzzerTest(nowMs: Long = serverNow): Boolean =
+        canControlRole &&
+            supports("BUZZER_TEST") &&
+            isConnectionFreshAt(nowMs) &&
+            !hasAnyActiveReminder
 
     fun canRunLedTest(): Boolean =
         canControlRole && supports("LED_TEST") && !hasAnyActiveReminder
@@ -181,7 +237,13 @@ data class DispenserControl(
         canControlRole && supports("GET_STATUS")
 
     fun latestCommandForSlot(slot: Int): DispenserCommand? =
-        commands.firstOrNull { it.slot == slot && it.action == "SET_LED" }
+        commands.firstOrNull { it.slot == slot && it.action in setOf("SET_LED", "SILENCE_REMINDER") }
+
+    fun latestSilenceCommandForSlot(slot: Int): DispenserCommand? =
+        commands.firstOrNull { it.slot == slot && it.action == "SILENCE_REMINDER" }
+
+    fun latestBuzzerTestCommand(): DispenserCommand? =
+        commands.firstOrNull { it.action == "BUZZER_TEST" }
 
     fun commandForDesired(slot: Int): DispenserCommand? {
         val desiredSlot = desired[slot] ?: return latestCommandForSlot(slot)
@@ -207,7 +269,8 @@ data class DispenserControl(
     fun withUpdatedCommand(command: DispenserCommand): DispenserControl {
         val updatedCommands = (listOf(command) + commands.filterNot { it.id == command.id })
             .take(16)
-        val updatedDesired = if (command.action == "SET_LED" && command.slot != null && command.requestedLedOn != null &&
+        val updatedDesired = if (command.action in setOf("SET_LED", "SILENCE_REMINDER") &&
+            command.slot != null && command.requestedLedOn != null &&
             command.status in setOf("pending", "received", "executed")
         ) {
             desired + (command.slot to DispenserDesiredSlot(
@@ -233,18 +296,27 @@ data class DispenserCommandDraft(
     val on: Boolean? = null,
     val enabled: Boolean? = null,
     val durationMs: Int? = null,
+    val occurrenceId: String? = null,
     val expiresInMs: Int = 45_000,
 ) {
     init {
         require(deviceId.matches(Regex("[a-f0-9]{24}"))) { "Identificador de pastillero inválido" }
         require(requestId.matches(Regex("[a-f0-9]{32}"))) { "Identificador de solicitud inválido" }
-        require(action in setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE")) { "Acción no soportada" }
+        require(action in setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "SILENCE_REMINDER", "BUZZER_TEST")) { "Acción no soportada" }
         require(expiresInMs in 5_000..60_000) { "Tiempo de expiración fuera de rango" }
         when (action) {
             "SET_LED" -> {
                 require(slot in 1..4) { "La casilla física debe estar entre 1 y 4" }
                 require(on != null) { "Indica si la luz debe encenderse o apagarse" }
                 require((durationMs ?: 30_000) in 1_000..30_000) { "Duración de luz fuera de rango" }
+            }
+            "SILENCE_REMINDER" -> {
+                require(slot in 1..4) { "La casilla física debe estar entre 1 y 4" }
+                require(!occurrenceId.isNullOrBlank() && occurrenceId.matches(Regex("[a-f0-9]{64}"))) { "Identidad de aviso inválida" }
+            }
+            "BUZZER_TEST" -> {
+                require(slot == null) { "La prueba del buzzer es compartida y no lleva casilla" }
+                require((durationMs ?: 500) in 100..2_000) { "Prueba de sonido de 100 a 2.000 milisegundos" }
             }
             "GET_STATUS" -> require(slot == null) { "La consulta de estado no lleva casilla" }
             "LED_TEST" -> {
@@ -264,6 +336,10 @@ data class DispenserCommandDraft(
             "SET_LED" -> JSONObject()
                 .put("on", requireNotNull(on))
                 .put("durationMs", durationMs ?: 30_000)
+            "SILENCE_REMINDER" -> JSONObject()
+                .put("occurrenceId", requireNotNull(occurrenceId))
+            "BUZZER_TEST" -> JSONObject()
+                .put("durationMs", durationMs ?: 500)
             "GET_STATUS" -> JSONObject()
             "LED_TEST" -> JSONObject()
                 .put("durationMs", durationMs ?: 5_000)
@@ -289,13 +365,31 @@ data class DispenserCommandDraft(
 object DeviceContract {
     private val validRoles = setOf("owner", "caregiver", "viewer")
     private val validConnectionStatuses = setOf("online", "offline", "unknown")
-    private val validCapabilities = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "HARDWARE_EVENTS", "HAND_ACCESS_ESTIMATE")
+    private val validCapabilities = setOf(
+        "SET_LED",
+        "GET_STATUS",
+        "LED_TEST",
+        "TEST_MODE",
+        "HARDWARE_EVENTS",
+        "HAND_ACCESS_ESTIMATE",
+        "SILENCE_REMINDER",
+        "BUZZER_TEST",
+    )
     private val validStockModes = setOf("SCHEDULED_ACCESS", "HAND_ACCESS")
     private val validLedOrigins = setOf("IDLE", "REMINDER", "REMOTE", "TEST", "BUTTON_TEST", "SAFETY")
+    private val validBuzzerSources = setOf("IDLE", "REMINDER", "TEST", "SAFETY")
     private val validTelemetryErrors = setOf("HARDWARE_LOG_FULL", "HARDWARE_STORAGE_ERROR")
-    private val validCommandActions = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE")
+    private val validCommandActions = setOf("SET_LED", "GET_STATUS", "LED_TEST", "TEST_MODE", "SILENCE_REMINDER", "BUZZER_TEST")
     private val validCommandStatuses = setOf("pending", "received", "executed", "error", "expired", "superseded")
-    private val validHardwareEventKinds = setOf("BUTTON_PRESSED", "SENSOR_CHANGED", "LED_CHANGED", "MODE_CHANGED", "HARDWARE_ERROR")
+    private val validHardwareEventKinds = setOf(
+        "BUTTON_PRESSED",
+        "SENSOR_CHANGED",
+        "LED_CHANGED",
+        "MODE_CHANGED",
+        "HARDWARE_ERROR",
+        "BUZZER_CHANGED",
+        "REMINDER_SILENCED",
+    )
 
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
     private fun JSONObject.optNullableLong(key: String): Long? =
@@ -454,6 +548,56 @@ object DeviceContract {
             val receivedAt = rep.getLong("receivedAt")
             require(receivedAt > 0)
 
+            val hasBuzzerCapabilities = capabilities.any { it in setOf("SILENCE_REMINDER", "BUZZER_TEST") }
+            val hasBuzzerFields = rep.has("buzzer") || rep.has("activeOccurrences") || rep.has("reminderSilenced")
+            val activeOccurrences: List<String?>
+            val reminderSilenced: List<Boolean>
+            val buzzerState: DispenserBuzzerState?
+            if (hasBuzzerCapabilities || hasBuzzerFields) {
+                val occArr = rep.getJSONArray("activeOccurrences")
+                require(occArr.length() == 4) { "Se esperan cuatro identidades de aviso o null." }
+                activeOccurrences = (0 until 4).map { idx ->
+                    if (occArr.isNull(idx)) null else occArr.getString(idx).also {
+                        require(it.matches(Regex("[a-f0-9]{64}"))) { "Identidad de aviso inválida" }
+                    }
+                }
+                val silArr = rep.getJSONArray("reminderSilenced")
+                require(silArr.length() == 4) { "Se esperan cuatro estados de silencio." }
+                reminderSilenced = (0 until 4).map { silArr.getBoolean(it) }
+
+                val bz = rep.getJSONObject("buzzer")
+                val bzActive = bz.getBoolean("active")
+                val bzOutput = bz.getBoolean("output")
+                val bzSource = bz.getString("source").also { require(it in validBuzzerSources) { "Origen del buzzer inválido." } }
+                val bzSlotsArr = bz.getJSONArray("activeSlots")
+                require(bzSlotsArr.length() == 4)
+                val bzActiveSlots = (0 until 4).map { bzSlotsArr.getBoolean(it) }
+                val bzTestUntil = bz.optNullableLong("testUntil")?.also { require(it > 0L) }
+
+                require(!bzOutput || bzActive) { "Salida de sonido incoherente." }
+                require(bzActive == (bzActiveSlots.any { it } || bzSource == "TEST")) { "Actividad de sonido incoherente." }
+                require(!bzActiveSlots.any { it } || bzSource == "REMINDER") { "Origen de aviso incoherente." }
+                for (index in 0 until 4) {
+                    require(!reminderSilenced[index] || (activeOccurrences[index] != null && !reminders[index])) {
+                        "Silencio de aviso incoherente."
+                    }
+                    require(!bzActiveSlots[index] || (activeOccurrences[index] != null && reminders[index] && !reminderSilenced[index])) {
+                        "Casilla audible incoherente."
+                    }
+                }
+                buzzerState = DispenserBuzzerState(
+                    active = bzActive,
+                    output = bzOutput,
+                    source = bzSource,
+                    activeSlots = bzActiveSlots,
+                    testUntil = bzTestUntil,
+                )
+            } else {
+                activeOccurrences = listOf(null, null, null, null)
+                reminderSilenced = listOf(false, false, false, false)
+                buzzerState = null
+            }
+
             DispenserReported(
                 leds = leds,
                 sensors = sensors,
@@ -467,6 +611,9 @@ object DeviceContract {
                 reportSequence = reportSequence,
                 uptimeMs = uptimeMs,
                 receivedAt = receivedAt,
+                activeOccurrences = activeOccurrences,
+                reminderSilenced = reminderSilenced,
+                buzzer = buzzerState,
             )
         } else null
 
@@ -510,7 +657,12 @@ object DeviceContract {
             val kind = e.getString("kind")
             require(kind in validHardwareEventKinds)
             val slot = e.getInt("slot")
-            require(slot in 0..4)
+            if (kind in setOf("MODE_CHANGED", "HARDWARE_ERROR", "BUZZER_CHANGED")) {
+                require(slot in 0..4)
+                if (kind == "BUZZER_CHANGED") require(slot == 0) { "El buzzer es compartido." }
+            } else {
+                require(slot in 1..4)
+            }
             val value = e.getBoolean("value")
             val source = e.getString("source")
             require(source.isNotBlank())

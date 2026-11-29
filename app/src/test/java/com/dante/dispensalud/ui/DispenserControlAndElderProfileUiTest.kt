@@ -863,4 +863,143 @@ class DispenserControlAndElderProfileUiTest {
         assertEquals(1, uploadedSubjects.size)
         assertEquals("patient:p-existing", uploadedSubjects[0].first)
     }
+
+    @Test fun `control del buzzer silencia aviso activo con occurrenceId avisa cuando otra casilla mantiene sonido prueba buzzer y deshabilita sin firmware compatible`() {
+        val deviceId = "a".repeat(24)
+        val occ1 = "a".repeat(64)
+        val occ2 = "b".repeat(64)
+        val auth = LocalTestAuth().apply { verify("ui-buzzer-uid") }
+        val sentActions = mutableListOf<JSONObject>()
+
+        // 1. Inicialmente el firmware NO anuncia SILENCE_REMINDER ni BUZZER_TEST: muestra "Requiere actualización del equipo" y mantiene deshabilitados esos botones:
+        var controlJson = DeviceViewModelTest.sampleControlJson(deviceId)
+
+        val vm = DeviceViewModel(
+            auth = auth,
+            repository = DeviceGateway { path, method, body ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[{\"id\":\"$deviceId\",\"name\":\"Pastillero Principal\",\"lowStock\":[]}]}")
+                    path == "$deviceId/" -> DeviceViewModelTest.sampleDetailJson(deviceId)
+                    path == "$deviceId/control/" -> JSONObject(controlJson.toString())
+                    path == "$deviceId/commands/" && method == "POST" -> {
+                        val req = requireNotNull(body)
+                        sentActions += JSONObject(req.toString())
+                        val cmd = JSONObject()
+                            .put("id", req.getString("requestId"))
+                            .put("deviceId", deviceId)
+                            .put("sequence", (sentActions.size + 10).toLong())
+                            .put("action", req.getString("action"))
+                            .put("slot", if (req.isNull("slot")) JSONObject.NULL else req.getInt("slot"))
+                            .put("parameters", req.getJSONObject("parameters"))
+                            .put("requestedByUid", "ui-buzzer-uid")
+                            .put("createdAt", 1763850006000L)
+                            .put("expiresAt", 1763850051000L)
+                            .put("status", "pending")
+                            .put("receivedAt", JSONObject.NULL)
+                            .put("completedAt", JSONObject.NULL)
+                            .put("resultCode", JSONObject.NULL)
+                            .put("fingerprint", "b".repeat(64))
+                            .put("sessionId", "cccccccccccccccc")
+                        JSONObject().put("duplicate", false).put("command", cmd)
+                    }
+                    else -> error("Ruta no esperada: $method $path")
+                }
+            },
+        )
+
+        ui.setContent {
+            DispensaludTheme {
+                DeviceScreen(model = vm, presentationProfile = PresentationProfile.CUIDADOR)
+            }
+        }
+        ui.runOnIdle { vm.select(deviceId) }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Control remoto de sonido: Requiere actualización del equipo").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Apagar luz y silenciar aviso casilla 1").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Probar sonido").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Probar sonido: Requiere actualización del equipo").performScrollTo().assertIsDisplayed()
+
+        // 2. El equipo se actualiza a firmware con SILENCE_REMINDER + BUZZER_TEST y reporta 2 recordatorios activos simultáneos (casillas 1 y 2):
+        controlJson = DeviceViewModelTest.sampleControlJson(deviceId).apply {
+            put("firmware", "2.2.0-buzzer")
+            put(
+                "capabilities",
+                org.json.JSONArray()
+                    .put("SET_LED")
+                    .put("GET_STATUS")
+                    .put("LED_TEST")
+                    .put("TEST_MODE")
+                    .put("HARDWARE_EVENTS")
+                    .put("SILENCE_REMINDER")
+                    .put("BUZZER_TEST"),
+            )
+            getJSONObject("reported").apply {
+                put("leds", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                put("reminderActive", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                put("ledOrigins", org.json.JSONArray().put("REMINDER").put("REMINDER").put("IDLE").put("IDLE"))
+                put("activeOccurrences", org.json.JSONArray().put(occ1).put(occ2).put(JSONObject.NULL).put(JSONObject.NULL))
+                put("reminderSilenced", org.json.JSONArray().put(false).put(false).put(false).put(false))
+                put(
+                    "buzzer",
+                    JSONObject()
+                        .put("active", true)
+                        .put("output", true)
+                        .put("source", "REMINDER")
+                        .put("activeSlots", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                        .put("testUntil", JSONObject.NULL),
+                )
+            }
+        }
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+
+        ui.onAllNodesWithText("Buzzer activo por recordatorio (emitiendo tono): Casilla 1, Casilla 2", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Aviso simultáneo: Casilla 2 también mantiene el buzzer activo.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Probar sonido").performScrollTo().assertIsNotEnabled()
+
+        // 3. Pulsar "Apagar luz y silenciar aviso casilla 1" envía SILENCE_REMINDER con occurrenceId=occ1 y muestra orden pendiente sin afirmar éxito físico ni descontar stock:
+        ui.onNodeWithText("Apagar luz y silenciar aviso casilla 1").performScrollTo().assertIsEnabled().performClick()
+        ui.waitForIdle()
+        assertEquals(1, sentActions.size)
+        assertEquals("SILENCE_REMINDER", sentActions[0].getString("action"))
+        assertEquals(1, sentActions[0].getInt("slot"))
+        assertEquals(occ1, sentActions[0].getJSONObject("parameters").getString("occurrenceId"))
+        ui.onNodeWithText("Orden registrada (pendiente): esperando confirmación del equipo.").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Quedan 10 estimadas", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+
+        // 4. Cuando el equipo confirma el silencio de casilla 1 pero casilla 2 sigue con recordatorio activo, muestra aviso de que el buzzer sigue activo por Casilla 2:
+        controlJson.getJSONObject("reported").apply {
+            put("leds", org.json.JSONArray().put(false).put(true).put(false).put(false))
+            put("reminderActive", org.json.JSONArray().put(false).put(true).put(false).put(false))
+            put("reminderSilenced", org.json.JSONArray().put(true).put(false).put(false).put(false))
+            getJSONObject("buzzer").put("activeSlots", org.json.JSONArray().put(false).put(true).put(false).put(false))
+        }
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Aviso actual silenciado en casilla 1 (no confirma toma ni descuenta stock).").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("El buzzer sigue activo por Casilla 2.").performScrollTo().assertIsDisplayed()
+
+        // 5. Cuando ya no hay recordatorios activos, "Probar sonido" se habilita y envía BUZZER_TEST:
+        controlJson.getJSONObject("reported").apply {
+            put("leds", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            put("reminderActive", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            put("activeOccurrences", org.json.JSONArray().put(JSONObject.NULL).put(JSONObject.NULL).put(JSONObject.NULL).put(JSONObject.NULL))
+            put("reminderSilenced", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            getJSONObject("buzzer")
+                .put("active", false)
+                .put("output", false)
+                .put("source", "IDLE")
+                .put("activeSlots", org.json.JSONArray().put(false).put(false).put(false).put(false))
+        }
+        ui.runOnIdle { vm.refreshControl(deviceId) }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Probar sonido").performScrollTo().assertIsEnabled().performClick()
+        ui.waitForIdle()
+        assertEquals(2, sentActions.size)
+        assertEquals("BUZZER_TEST", sentActions[1].getString("action"))
+        assertEquals(500, sentActions[1].getJSONObject("parameters").getInt("durationMs"))
+    }
 }

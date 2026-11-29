@@ -76,6 +76,7 @@ fun CircularPillboxVisualController(
     isElderUser: Boolean,
     buttonHeight: Dp,
     onSetLed: (slot: Int, on: Boolean) -> Unit,
+    onSilenceReminder: (slot: Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val fontScale = LocalDensity.current.fontScale
@@ -163,6 +164,13 @@ fun CircularPillboxVisualController(
                     style = MaterialTheme.typography.bodyMedium,
                     color = DispensaludColors.TextSecondary,
                 )
+                if (control != null) {
+                    Text(
+                        text = DispenserControlTexts.buzzerStatusTitle(control, effectiveNow),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (control.reported?.buzzer?.active == true) DispensaludColors.Warning else DispensaludColors.TextSecondary,
+                    )
+                }
             }
         }
 
@@ -182,12 +190,12 @@ fun CircularPillboxVisualController(
             if (twoCols) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TactileModuleControlTile(1, control, slotInventories[1], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, Modifier.weight(1f))
-                        TactileModuleControlTile(2, control, slotInventories[2], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, Modifier.weight(1f))
+                        TactileModuleControlTile(1, control, slotInventories[1], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(2, control, slotInventories[2], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TactileModuleControlTile(3, control, slotInventories[3], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, Modifier.weight(1f))
-                        TactileModuleControlTile(4, control, slotInventories[4], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, Modifier.weight(1f))
+                        TactileModuleControlTile(3, control, slotInventories[3], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
+                        TactileModuleControlTile(4, control, slotInventories[4], effectiveNow, busy, isElderUser, buttonHeight, onSetLed, onSilenceReminder, Modifier.weight(1f))
                     }
                 }
             } else {
@@ -202,6 +210,7 @@ fun CircularPillboxVisualController(
                             isElderUser = isElderUser,
                             buttonHeight = buttonHeight,
                             onSetLed = onSetLed,
+                            onSilenceReminder = onSilenceReminder,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -221,16 +230,20 @@ private fun TactileModuleControlTile(
     isElderUser: Boolean,
     buttonHeight: Dp,
     onSetLed: (slot: Int, on: Boolean) -> Unit,
+    onSilenceReminder: (slot: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val index = slot - 1
     val moduleColor = ModuleLedColors[index]
     val reportedLed = control?.reported?.leds?.getOrNull(index)
     val reminderActive = control?.isSlotReminderActive(slot) == true
+    val reminderSilenced = control?.isSlotReminderSilenced(slot) == true
+    val otherAudibleSlots = control?.otherAudibleSlots(slot).orEmpty()
     val desiredSlot = control?.desired?.get(slot)
     val latestCommand = control?.commandForDesired(slot)
     val desiredStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
     val canControl = control != null && control.canSetLed(slot, effectiveNow) && !busy
+    val canSilence = control != null && control.canSilenceReminder(slot, effectiveNow) && !busy
     val targetTurnOn = reportedLed != true
 
     Surface(
@@ -326,6 +339,7 @@ private fun TactileModuleControlTile(
 
             // Requested / command status summary
             val requestedAction = when {
+                latestCommand?.action == "SILENCE_REMINDER" -> "Silenciar aviso"
                 desiredSlot != null -> if (desiredSlot.on) "Encender" else "Apagar"
                 latestCommand?.requestedLedOn != null -> if (latestCommand.requestedLedOn == true) "Encender" else "Apagar"
                 else -> null
@@ -337,6 +351,67 @@ private fun TactileModuleControlTile(
                     color = DispensaludColors.TextSecondary,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            if (reminderSilenced) {
+                Text(
+                    text = "Aviso actual silenciado · no confirma toma ni descuenta stock",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.Primary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (otherAudibleSlots.isNotEmpty()) {
+                    Text(
+                        text = "El buzzer sigue activo por Casilla ${otherAudibleSlots.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Warning,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (reminderActive) {
+                Text(
+                    text = "Recordatorio activo en casilla $slot (silenciar no confirma toma ni descuenta stock).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.Warning,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (otherAudibleSlots.isNotEmpty()) {
+                    Text(
+                        text = "El buzzer también suena por Casilla ${otherAudibleSlots.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Warning,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (control?.supports("SILENCE_REMINDER") != true) {
+                    Text(
+                        text = "Silenciar aviso: Requiere actualización del equipo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Warning,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onSilenceReminder(slot) },
+                    enabled = canSilence,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VolumeOff,
+                        contentDescription = null,
+                        tint = if (canSilence) DispensaludColors.Warning else DispensaludColors.TextSecondary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Apagar luz y silenciar aviso (módulo $slot)",
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             // Large physical-style tactile push button on the dispenser controller

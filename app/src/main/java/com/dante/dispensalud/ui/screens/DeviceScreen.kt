@@ -172,6 +172,7 @@ fun DeviceScreen(
                 isElderUser = false,
                 buttonHeight = buttonHeight,
                 onSetLed = { slot, on -> model.setLed(slot, on) },
+                onSilenceReminder = { slot -> model.silenceReminder(slot) },
                 onRetryCommand = model::retryLastCommand,
                 onDismissRetry = model::dismissRetryCommand,
             )
@@ -214,10 +215,12 @@ fun DeviceScreen(
         if (control != null) {
             DispenserTestAndDiagnosticsCard(
                 control = control,
+                effectiveNow = maxOf(state.controlNowMs, control.effectiveServerNow(android.os.SystemClock.elapsedRealtime())),
                 busy = state.busy || state.controlBusy,
                 buttonHeight = buttonHeight,
                 onRequestStatus = model::requestStatus,
                 onRunLedTest = { model.runLedTest() },
+                onRunBuzzerTest = { model.runBuzzerTest() },
                 onSetTestMode = { enabled -> model.setTestMode(enabled) },
             )
         }
@@ -466,6 +469,7 @@ private fun ElderDeviceScreenContent(
                 isElderUser = true,
                 buttonHeight = buttonHeight,
                 onSetLed = { slot, on -> model.setLed(slot, on) },
+                onSilenceReminder = { slot -> model.silenceReminder(slot) },
             )
 
             // 2. Four simple, understandable compartment cards (1..4) with estimated inventory counter
@@ -480,6 +484,8 @@ private fun ElderDeviceScreenContent(
                 val reportedLed = rep?.leds?.getOrNull(index)
                 val reportedSensor = rep?.sensors?.getOrNull(index)
                 val reminderActive = rep?.reminderActive?.getOrNull(index) == true
+                val reminderSilenced = control?.isSlotReminderSilenced(slot) == true
+                val otherAudible = control?.otherAudibleSlots(slot).orEmpty()
                 val desiredSlot = control?.desired?.get(slot)
                 val latestCommand = control?.commandForDesired(slot)
                 val desiredEffectiveStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
@@ -560,10 +566,55 @@ private fun ElderDeviceScreenContent(
                             DispensaludColors.Warning,
                             Icons.Outlined.NotificationsActive,
                         )
+                        if (otherAudible.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "El buzzer también suena por Casilla ${otherAudible.joinToString(", ")}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.Warning,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Silenciar este aviso apaga su luz y sonido actual; no confirma que tomaste tu dosis ni descuenta stock.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DispensaludColors.TextSecondary,
+                        )
+                        if (control?.supports("SILENCE_REMINDER") != true) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Requiere actualización del equipo",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.Warning,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { model.silenceReminder(slot) },
+                            enabled = control != null && control.canSilenceReminder(slot, effectiveNow) && !state.busy && !state.controlBusy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                        ) {
+                            Text("Apagar luz y silenciar aviso casilla $slot")
+                        }
+                    } else if (reminderSilenced) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Aviso actual silenciado en casilla $slot (no confirma toma ni descuenta stock).",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DispensaludColors.Primary,
+                        )
+                        if (otherAudible.isNotEmpty()) {
+                            Text(
+                                text = "El buzzer sigue activo por Casilla ${otherAudible.joinToString(", ")}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DispensaludColors.Warning,
+                            )
+                        }
                     }
                     if (control != null) {
                         Spacer(Modifier.height(8.dp))
                         val requestedActionLabel = when {
+                            latestCommand?.action == "SILENCE_REMINDER" -> "Apagar luz y silenciar aviso"
                             desiredSlot != null -> if (desiredSlot.on) "Encender luz" else "Apagar luz"
                             latestCommand?.requestedLedOn != null -> if (latestCommand.requestedLedOn == true) "Encender luz" else "Apagar luz"
                             else -> null
@@ -627,16 +678,19 @@ private fun ElderDeviceScreenContent(
                             isElderUser = true,
                             buttonHeight = buttonHeight,
                             onSetLed = { slot, on -> model.setLed(slot, on) },
+                            onSilenceReminder = { slot -> model.silenceReminder(slot) },
                             onRetryCommand = model::retryLastCommand,
                             onDismissRetry = model::dismissRetryCommand,
                         )
                         if (control != null) {
                             DispenserTestAndDiagnosticsCard(
                                 control = control,
+                                effectiveNow = effectiveNow,
                                 busy = state.busy || state.controlBusy,
                                 buttonHeight = buttonHeight,
                                 onRequestStatus = model::requestStatus,
                                 onRunLedTest = { model.runLedTest() },
+                                onRunBuzzerTest = { model.runBuzzerTest() },
                                 onSetTestMode = { enabled -> model.setTestMode(enabled) },
                             )
                         }
@@ -990,6 +1044,7 @@ private fun DispenserControlSection(
     isElderUser: Boolean,
     buttonHeight: Dp,
     onSetLed: (slot: Int, on: Boolean) -> Unit,
+    onSilenceReminder: (slot: Int) -> Unit,
     onRetryCommand: () -> Unit,
     onDismissRetry: () -> Unit,
 ) {
@@ -1026,6 +1081,7 @@ private fun DispenserControlSection(
             isElderUser = false,
             buttonHeight = buttonHeight,
             onSetLed = onSetLed,
+            onSilenceReminder = onSilenceReminder,
         )
     }
 
@@ -1062,6 +1118,19 @@ private fun DispenserControlSection(
                     "Último reporte de sensores: ${Formats.dateTime(Instant.ofEpochMilli(lastRep))}",
                     style = MaterialTheme.typography.bodySmall,
                     color = DispensaludColors.TextSecondary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Estado informado del buzzer: ${DispenserControlTexts.buzzerStatusTitle(control, effectiveNow)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (control.reported?.buzzer?.active == true) DispensaludColors.Warning else DispensaludColors.TextSecondary,
+            )
+            if (control.isProtocol2 && (!control.supports("SILENCE_REMINDER") || !control.supports("BUZZER_TEST"))) {
+                Text(
+                    text = "Control remoto de sonido: Requiere actualización del equipo",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.Warning,
                 )
             }
 
@@ -1212,6 +1281,8 @@ private fun DispenserControlSection(
             val reportedSensor = rep?.sensors?.getOrNull(index)
             val reportedButton = rep?.buttons?.getOrNull(index)
             val reminderActive = rep?.reminderActive?.getOrNull(index) == true
+            val reminderSilenced = control.isSlotReminderSilenced(slot)
+            val otherAudible = control.otherAudibleSlots(slot)
             val ledOrigin = rep?.ledOrigins?.getOrNull(index)
             val desiredSlot = control.desired[slot]
             val latestCommand = control.commandForDesired(slot)
@@ -1219,6 +1290,7 @@ private fun DispenserControlSection(
             val effectiveCommandCode = latestCommand?.effectiveResultCode(effectiveNow)
             val desiredEffectiveStatus = control.desiredSlotEffectiveStatus(slot, effectiveNow)
             val canControlSlot = control.canSetLed(slot, effectiveNow) && !state.controlBusy && !state.busy
+            val canSilenceSlot = control.canSilenceReminder(slot, effectiveNow) && !state.controlBusy && !state.busy
             val assignmentText = slotAssignments[slot] ?: "Compartimento físico $slot de 4"
             val slotInventory = slotInventories[slot]
 
@@ -1285,17 +1357,41 @@ private fun DispenserControlSection(
                     Spacer(Modifier.height(8.dp))
                     StatusBadge("Recordatorio de toma activo en casilla $slot", DispensaludColors.Warning, Icons.Outlined.NotificationsActive)
                     Text(
-                        "Atiende primero el recordatorio en el pastillero antes de controlar esta luz manualmente.",
+                        "Atiende primero el recordatorio en el pastillero antes de controlar esta luz manualmente. Silenciar un aviso no confirma toma ni descuenta stock.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DispensaludColors.Warning,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                    if (otherAudible.isNotEmpty()) {
+                        Text(
+                            "Aviso simultáneo: Casilla ${otherAudible.joinToString(", ")} también mantiene el buzzer activo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Warning,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                } else if (reminderSilenced) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Aviso actual silenciado en casilla $slot (no confirma toma ni descuenta stock).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Primary,
+                    )
+                    if (otherAudible.isNotEmpty()) {
+                        Text(
+                            "El buzzer sigue activo por Casilla ${otherAudible.joinToString(", ")}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DispensaludColors.Warning,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
 
                 // Requested vs Reported state (terminal statuses executed/error/superseded never turn into expired after expiresAt)
                 val requestedActionLabel = when {
+                    latestCommand?.action == "SILENCE_REMINDER" -> "Apagar luz y silenciar aviso"
                     desiredSlot != null -> if (desiredSlot.on) "Encender luz" else "Apagar luz"
                     latestCommand?.requestedLedOn != null -> if (latestCommand.requestedLedOn == true) "Encender luz" else "Apagar luz"
                     else -> null
@@ -1400,6 +1496,24 @@ private fun DispenserControlSection(
                     ) {
                         Text("Apagar luz casilla $slot")
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { onSilenceReminder(slot) },
+                    enabled = canSilenceSlot,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                ) {
+                    Icon(Icons.Outlined.VolumeOff, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Apagar luz y silenciar aviso casilla $slot")
+                }
+                if (!control.supports("SILENCE_REMINDER")) {
+                    Text(
+                        text = "Apagar luz y silenciar aviso: Requiere actualización del equipo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DispensaludColors.Warning,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }
@@ -1511,16 +1625,20 @@ private fun DispenserControlSection(
 @Composable
 private fun DispenserTestAndDiagnosticsCard(
     control: DispenserControl,
+    effectiveNow: Long,
     busy: Boolean,
     buttonHeight: Dp,
     onRequestStatus: () -> Unit,
     onRunLedTest: () -> Unit,
+    onRunBuzzerTest: () -> Unit,
     onSetTestMode: (Boolean) -> Unit,
 ) {
+    val latestBuzzerCmd = control.latestBuzzerTestCommand()
+    val latestBuzzerCmdStatus = latestBuzzerCmd?.effectiveStatus(effectiveNow)
     DsCard {
         Text("Modo de prueba y diagnóstico del pastillero", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Permite comprobar las 4 luces LED y los botones físicos sin alterar tus tratamientos ni descontar stock.",
+            "Permite comprobar las 4 luces LED, el buzzer compartido y los botones físicos sin alterar tus tratamientos ni descontar stock.",
             style = MaterialTheme.typography.bodySmall,
             color = DispensaludColors.TextSecondary,
         )
@@ -1530,6 +1648,20 @@ private fun DispenserTestAndDiagnosticsCard(
             style = MaterialTheme.typography.bodySmall,
             color = DispensaludColors.TextSecondary,
         )
+        Text(
+            text = DispenserControlTexts.buzzerStatusTitle(control, effectiveNow),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (control.reported?.buzzer?.active == true) DispensaludColors.Warning else DispensaludColors.TextSecondary,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        if (latestBuzzerCmd != null && latestBuzzerCmdStatus != null) {
+            Text(
+                text = "Orden (Probar sonido): ${DispenserControlTexts.commandStatusLabel(latestBuzzerCmdStatus)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.TextSecondary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
             onClick = onRequestStatus,
@@ -1545,6 +1677,31 @@ private fun DispenserTestAndDiagnosticsCard(
             modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
         ) {
             Text("Probar las 4 luces")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onRunBuzzerTest,
+            enabled = control.canRunBuzzerTest(effectiveNow) && !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+        ) {
+            Icon(Icons.Outlined.VolumeUp, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Probar sonido")
+        }
+        if (!control.supports("BUZZER_TEST")) {
+            Text(
+                text = "Probar sonido: Requiere actualización del equipo",
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.Warning,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        } else if (control.hasAnyActiveReminder) {
+            Text(
+                text = "Probar sonido en pausa: hay un recordatorio activo con prioridad.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DispensaludColors.Warning,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         Spacer(Modifier.height(8.dp))
         Row(

@@ -79,6 +79,11 @@ object DispenserControlTexts {
         }
         "GET_STATUS" -> "Solicitar reporte del pastillero"
         "LED_TEST" -> "Probar las 4 luces del pastillero"
+        "BUZZER_TEST" -> "Probar sonido del pastillero"
+        "SILENCE_REMINDER" -> {
+            val slotText = command.slot?.let { "casilla $it" } ?: "casilla"
+            "Apagar luz y silenciar aviso de $slotText"
+        }
         "TEST_MODE" -> {
             val enabled = command.parameters.optBoolean("enabled", true)
             if (enabled) "Activar modo de prueba" else "Desactivar modo de prueba"
@@ -91,6 +96,11 @@ object DispenserControlTexts {
             val slotText = draft.slot?.let { "casilla $it" } ?: "casilla"
             if (draft.on == true) "Encender luz de $slotText" else "Apagar luz de $slotText"
         }
+        "SILENCE_REMINDER" -> {
+            val slotText = draft.slot?.let { "casilla $it" } ?: "casilla"
+            "Apagar luz y silenciar aviso de $slotText"
+        }
+        "BUZZER_TEST" -> "Probar sonido del pastillero"
         "GET_STATUS" -> "Solicitar reporte del pastillero"
         "LED_TEST" -> "Probar las 4 luces del pastillero"
         "TEST_MODE" -> if (draft.enabled == true) "Activar modo de prueba" else "Desactivar modo de prueba"
@@ -101,6 +111,8 @@ object DispenserControlTexts {
         null, "" -> ""
         "OK" -> "Salida aplicada por el programa del equipo (la observación visual del LED físico corresponde a Luis)."
         "REMINDER_ACTIVE" -> "Hay un recordatorio de toma activo en esa casilla. Atiende primero el recordatorio."
+        "NO_ACTIVE_REMINDER" -> "La casilla ya no tenía un aviso activo cuando el equipo recibió la orden."
+        "REMINDER_CHANGED" -> "El aviso cambió a una nueva ocurrencia; la orden anterior no silenció la nueva alarma."
         "TEST_MODE_ACTIVE" -> "El modo de prueba está activo y bloquea el control individual de casillas."
         "EXPIRED" -> "La orden venció antes de aplicarse en el equipo."
         "STALE_SEQUENCE" -> "El equipo ignoró la orden porque ya procesó una orden más reciente."
@@ -158,10 +170,31 @@ object DispenserControlTexts {
             "SENSOR_CHANGED" -> if (value) "Acceso detectado en sensor" else "Sensor cerrado / en reposo"
             "LED_CHANGED" -> if (value) "Luz LED encendida" else "Luz LED apagada"
             "MODE_CHANGED" -> if (value) "Modo de prueba activado" else "Modo de prueba finalizado"
+            "BUZZER_CHANGED" -> if (value) "Buzzer compartido activado" else "Buzzer compartido en silencio"
+            "REMINDER_SILENCED" -> "Aviso actual silenciado y luz apagada"
             "HARDWARE_ERROR" -> "Aviso interno del hardware"
             else -> "Actividad del pastillero"
         }
         return "$target · $action"
+    }
+
+    fun buzzerStatusTitle(control: DispenserControl?, effectiveNow: Long): String {
+        val bz = control?.reported?.buzzer ?: return if (control?.supportsBuzzerControl == true) {
+            "Sonido del buzzer: sin reporte reciente"
+        } else {
+            "Sonido del buzzer: requiere actualización del equipo"
+        }
+        val audible = bz.audibleSlots
+        return when {
+            bz.source == "TEST" && bz.active -> "Buzzer sonando en prueba breve (apagado automático)"
+            audible.isNotEmpty() -> {
+                val slotsLabel = audible.joinToString(", ") { "Casilla $it" }
+                val pulseNote = if (bz.output) "emitiendo tono" else "activo entre pulsos"
+                "Buzzer activo por recordatorio ($pulseNote): $slotsLabel"
+            }
+            bz.active -> "Buzzer compartido activo"
+            else -> "Buzzer compartido en silencio"
+        }
     }
 
     fun hardwareEventSourceLabel(source: String): String = when (source.uppercase()) {
@@ -483,6 +516,30 @@ class DeviceViewModel(
         submitCommand(draft)
     }
 
+    fun silenceReminder(slot: Int, occurrenceId: String? = mutable.value.control?.activeOccurrenceForSlot(slot)) {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "SILENCE_REMINDER", slot = slot, occurrenceId = occurrenceId)) return
+        val validOccurrence = requireNotNull(occurrenceId)
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "SILENCE_REMINDER",
+            slot = slot,
+            occurrenceId = validOccurrence,
+        )
+        submitCommand(draft)
+    }
+
+    fun runBuzzerTest(durationMs: Int = 500) {
+        val id = currentDeviceId() ?: return
+        if (!validatePreconditions(action = "BUZZER_TEST", slot = null)) return
+        val draft = DispenserCommandDraft(
+            deviceId = id,
+            action = "BUZZER_TEST",
+            durationMs = durationMs.coerceIn(100, 2_000),
+        )
+        submitCommand(draft)
+    }
+
     fun retryLastCommand() {
         val draft = mutable.value.pendingRetryCommand ?: return
         val currentId = currentDeviceId()
@@ -490,7 +547,7 @@ class DeviceViewModel(
             mutable.update { it.copy(pendingRetryCommand = null) }
             return
         }
-        if (!validatePreconditions(action = draft.action, slot = draft.slot)) return
+        if (!validatePreconditions(action = draft.action, slot = draft.slot, occurrenceId = draft.occurrenceId)) return
         submitCommand(draft)
     }
 
@@ -498,8 +555,10 @@ class DeviceViewModel(
         mutable.update { it.copy(pendingRetryCommand = null, controlError = "") }
     }
 
-    private fun validatePreconditions(action: String, slot: Int?): Boolean {
+    private fun validatePreconditions(action: String, slot: Int?, occurrenceId: String? = null): Boolean {
         val ctrl = mutable.value.control ?: return true
+        val elapsed = monotonicClock()
+        val effectiveNow = maxOf(mutable.value.controlNowMs, ctrl.effectiveServerNow(elapsed))
         if (!ctrl.canControlRole) {
             mutable.update {
                 it.copy(
@@ -521,7 +580,43 @@ class DeviceViewModel(
         if (!ctrl.supports(action)) {
             mutable.update {
                 it.copy(
-                    controlError = "Esta función no está disponible en la versión actual del pastillero.",
+                    controlError = if (action in setOf("SILENCE_REMINDER", "BUZZER_TEST")) {
+                        "Requiere actualización del equipo: el firmware actual no admite órdenes remotas de sonido."
+                    } else {
+                        "Esta función no está disponible en la versión actual del pastillero."
+                    },
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        if (action in setOf("SILENCE_REMINDER", "BUZZER_TEST") && !ctrl.isConnectionFreshAt(effectiveNow)) {
+            mutable.update {
+                it.copy(
+                    controlError = "Espera una comunicación reciente del equipo antes de enviar una orden de sonido.",
+                    controlMessage = "",
+                )
+            }
+            return false
+        }
+        if (action == "SILENCE_REMINDER" && slot != null) {
+            val currentOccurrence = ctrl.activeOccurrenceForSlot(slot)
+            if (!ctrl.isSlotReminderActive(slot) || currentOccurrence.isNullOrBlank() ||
+                occurrenceId.isNullOrBlank() || currentOccurrence != occurrenceId
+            ) {
+                mutable.update {
+                    it.copy(
+                        controlError = "El aviso cambió o ya fue silenciado. Actualiza antes de enviar otra orden.",
+                        controlMessage = "",
+                    )
+                }
+                return false
+            }
+        }
+        if (action == "BUZZER_TEST" && ctrl.hasAnyActiveReminder) {
+            mutable.update {
+                it.copy(
+                    controlError = "Hay un recordatorio activo. Tiene prioridad sobre la prueba de sonido.",
                     controlMessage = "",
                 )
             }

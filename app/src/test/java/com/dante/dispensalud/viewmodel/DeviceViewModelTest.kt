@@ -602,6 +602,213 @@ class DeviceViewModelTest {
         }
     }
 
+    @Test fun `buzzer control soporta SILENCE_REMINDER BUZZER_TEST multiples avisos ocurrencia cambiada desconexion caducidad y cambio de cuenta`() = runTest {
+        val deviceId = "a".repeat(24)
+        val occ1 = "1".repeat(64)
+        val occ2 = "2".repeat(64)
+        val occ1New = "3".repeat(64)
+        val postedCommands = mutableListOf<JSONObject>()
+        var failNextPost = false
+        var currentControlJson = sampleControlJson(deviceId).apply {
+            put("firmware", "2.2.0-buzzer")
+            put(
+                "capabilities",
+                org.json.JSONArray()
+                    .put("SET_LED")
+                    .put("GET_STATUS")
+                    .put("LED_TEST")
+                    .put("TEST_MODE")
+                    .put("HARDWARE_EVENTS")
+                    .put("SILENCE_REMINDER")
+                    .put("BUZZER_TEST"),
+            )
+            getJSONObject("reported").apply {
+                put("leds", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                put("reminderActive", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                put("ledOrigins", org.json.JSONArray().put("REMINDER").put("REMINDER").put("IDLE").put("IDLE"))
+                put("activeOccurrences", org.json.JSONArray().put(occ1).put(occ2).put(JSONObject.NULL).put(JSONObject.NULL))
+                put("reminderSilenced", org.json.JSONArray().put(false).put(false).put(false).put(false))
+                put(
+                    "buzzer",
+                    JSONObject()
+                        .put("active", true)
+                        .put("output", true)
+                        .put("source", "REMINDER")
+                        .put("activeSlots", org.json.JSONArray().put(true).put(true).put(false).put(false))
+                        .put("testUntil", JSONObject.NULL),
+                )
+            }
+            put(
+                "hardwareEvents",
+                org.json.JSONArray()
+                    .put(
+                        JSONObject(
+                            """
+                            {
+                              "id": "0123456789abcdef-20",
+                              "bootId": "0123456789abcdef",
+                              "sequence": 20,
+                              "kind": "BUZZER_CHANGED",
+                              "slot": 0,
+                              "value": true,
+                              "source": "REMINDER",
+                              "observedAt": 1763850004000,
+                              "uptimeMs": 95000,
+                              "receivedAt": 1763850004500
+                            }
+                            """.trimIndent(),
+                        ),
+                    )
+                    .put(
+                        JSONObject(
+                            """
+                            {
+                              "id": "0123456789abcdef-21",
+                              "bootId": "0123456789abcdef",
+                              "sequence": 21,
+                              "kind": "REMINDER_SILENCED",
+                              "slot": 1,
+                              "value": true,
+                              "source": "REMOTE",
+                              "observedAt": 1763850005000,
+                              "uptimeMs": 96000,
+                              "receivedAt": 1763850005500
+                            }
+                            """.trimIndent(),
+                        ),
+                    ),
+            )
+        }
+
+        val vm = vm(
+            DeviceGateway { path, method, body ->
+                when {
+                    path.isEmpty() -> JSONObject("{\"devices\":[]}")
+                    path == "$deviceId/" -> sampleDetailJson(deviceId)
+                    path == "$deviceId/control/" -> JSONObject(currentControlJson.toString())
+                    path == "$deviceId/commands/" && method == "POST" -> {
+                        val req = requireNotNull(body)
+                        postedCommands += JSONObject(req.toString())
+                        if (failNextPost) throw DeviceFailure("Fallo temporal HTTP 503", 503)
+                        val cmd = JSONObject()
+                            .put("id", req.getString("requestId"))
+                            .put("deviceId", deviceId)
+                            .put("sequence", 12L)
+                            .put("action", req.getString("action"))
+                            .put("slot", if (req.isNull("slot")) JSONObject.NULL else req.getInt("slot"))
+                            .put("parameters", req.getJSONObject("parameters"))
+                            .put("requestedByUid", "device-account")
+                            .put("createdAt", 1763850006000L)
+                            .put("expiresAt", 1763850051000L)
+                            .put("status", "pending")
+                            .put("receivedAt", JSONObject.NULL)
+                            .put("completedAt", JSONObject.NULL)
+                            .put("resultCode", JSONObject.NULL)
+                            .put("fingerprint", "b".repeat(64))
+                            .put("sessionId", "cccccccccccccccc")
+                        JSONObject().put("duplicate", false).put("command", cmd)
+                    }
+                    else -> error("Ruta no esperada: $method $path")
+                }
+            },
+        )
+        runCurrent()
+        vm.select(deviceId)
+        runCurrent()
+
+        val ctrl0 = requireNotNull(vm.state.value.control)
+        assertTrue(ctrl0.supports("SILENCE_REMINDER"))
+        assertTrue(ctrl0.supports("BUZZER_TEST"))
+        assertEquals(listOf(1, 2), ctrl0.audibleReminderSlots)
+        assertEquals(listOf(2), ctrl0.otherAudibleSlots(1))
+
+        // 1. Mientras haya un recordatorio activo, BUZZER_TEST se bloquea porque el recordatorio tiene prioridad:
+        vm.runBuzzerTest()
+        runCurrent()
+        assertEquals(0, postedCommands.size)
+        assertTrue(vm.state.value.controlError.contains("recordatorio activo"))
+
+        // 2. Silenciar casilla 1 envía SILENCE_REMINDER con occurrenceId exacto; HTTP 200 pendiente NO marca el aviso como silenciado hasta reported:
+        vm.silenceReminder(1)
+        runCurrent()
+        assertEquals(1, postedCommands.size)
+        assertEquals("SILENCE_REMINDER", postedCommands[0].getString("action"))
+        assertEquals(1, postedCommands[0].getInt("slot"))
+        assertEquals(occ1, postedCommands[0].getJSONObject("parameters").getString("occurrenceId"))
+        assertEquals("Orden registrada (pendiente): esperando confirmación del equipo.", vm.state.value.controlMessage)
+        assertFalse(requireNotNull(vm.state.value.control).isSlotReminderSilenced(1))
+
+        // 3. Si un intento falla y mientras tanto la casilla 1 cambia a un nuevo aviso (occ1New), el reintento antiguo se bloquea para no silenciar la nueva alarma:
+        failNextPost = true
+        vm.silenceReminder(1)
+        runCurrent()
+        assertNotNull(vm.state.value.pendingRetryCommand)
+        currentControlJson.getJSONObject("reported").put(
+            "activeOccurrences",
+            org.json.JSONArray().put(occ1New).put(occ2).put(JSONObject.NULL).put(JSONObject.NULL),
+        )
+        vm.refreshControl(deviceId)
+        runCurrent()
+        failNextPost = false
+        vm.retryLastCommand()
+        runCurrent()
+        assertTrue(vm.state.value.controlError.contains("El aviso cambió o ya fue silenciado"))
+
+        // 4. Cuando el equipo informa casilla 1 silenciada pero casilla 2 sigue activa, el buzzer permanece activo por casilla 2:
+        currentControlJson.getJSONObject("reported").apply {
+            put("leds", org.json.JSONArray().put(false).put(true).put(false).put(false))
+            put("reminderActive", org.json.JSONArray().put(false).put(true).put(false).put(false))
+            put("reminderSilenced", org.json.JSONArray().put(true).put(false).put(false).put(false))
+            getJSONObject("buzzer").put("activeSlots", org.json.JSONArray().put(false).put(true).put(false).put(false))
+        }
+        vm.refreshControl(deviceId)
+        runCurrent()
+        val ctrlSilenced1 = requireNotNull(vm.state.value.control)
+        assertTrue(ctrlSilenced1.isSlotReminderSilenced(1))
+        assertEquals(listOf(2), ctrlSilenced1.otherAudibleSlots(1))
+        assertTrue(ctrlSilenced1.reported?.buzzer?.active == true)
+
+        // 5. Al terminar todos los recordatorios, Probar sonido (BUZZER_TEST) queda habilitado y envía durationMs=500:
+        currentControlJson.getJSONObject("reported").apply {
+            put("leds", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            put("reminderActive", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            put("activeOccurrences", org.json.JSONArray().put(JSONObject.NULL).put(JSONObject.NULL).put(JSONObject.NULL).put(JSONObject.NULL))
+            put("reminderSilenced", org.json.JSONArray().put(false).put(false).put(false).put(false))
+            getJSONObject("buzzer")
+                .put("active", false)
+                .put("output", false)
+                .put("source", "IDLE")
+                .put("activeSlots", org.json.JSONArray().put(false).put(false).put(false).put(false))
+        }
+        vm.refreshControl(deviceId)
+        runCurrent()
+        val countBeforeTest = postedCommands.size
+        vm.runBuzzerTest()
+        runCurrent()
+        assertEquals(countBeforeTest + 1, postedCommands.size)
+        val lastBuzzerReq = postedCommands.last()
+        assertEquals("BUZZER_TEST", lastBuzzerReq.getString("action"))
+        assertTrue(lastBuzzerReq.isNull("slot"))
+        assertEquals(500, lastBuzzerReq.getJSONObject("parameters").getInt("durationMs"))
+
+        // 6. Caducidad: una orden SILENCE_REMINDER o BUZZER_TEST pendiente pasa a expired tras expiresAt, pero si es executed se mantiene executed:
+        val pendingBuzzerCmd = requireNotNull(vm.state.value.control?.latestBuzzerTestCommand())
+        assertEquals("expired", pendingBuzzerCmd.effectiveStatus(pendingBuzzerCmd.expiresAt + 1_000L))
+        assertEquals("NO_CONFIRMATION", pendingBuzzerCmd.effectiveResultCode(pendingBuzzerCmd.expiresAt + 1_000L))
+
+        // 7. Desconexión / reporte vencido bloquea nuevas órdenes de sonido:
+        elapsedMs += 95_000L
+        vm.runBuzzerTest()
+        runCurrent()
+        assertTrue(vm.state.value.controlError.contains("comunicación reciente"))
+
+        // 8. Cambio de cuenta limpia inmediatamente el estado de control y cualquier reintento pendiente:
+        auth.verify("other-account-uid")
+        runCurrent()
+        assertNull(vm.state.value.control)
+        assertNull(vm.state.value.pendingRetryCommand)
+    }
+
     companion object {
         fun sampleDetailJson(deviceId: String, role: String = "owner"): JSONObject = JSONObject(
             """
