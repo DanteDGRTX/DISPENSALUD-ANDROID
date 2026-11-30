@@ -93,7 +93,7 @@ class JointProductFlowTest {
             val lifecycle = ForegroundSyncLifecycle()
             val clock = Clock.systemUTC()
             val networkDown = AtomicBoolean(false)
-            val aiDown = AtomicBoolean(phase == "sync")
+            val aiDown = AtomicBoolean(phase == "sync" || phase == "rubric")
             val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor { chain ->
                 if (networkDown.get() || (aiDown.get() && chain.request().url.encodedPath.endsWith("/care-summary/")))
                     throw IOException("Controlled joint verification connection failure")
@@ -142,6 +142,14 @@ class JointProductFlowTest {
                     DeviceHttp(apiBase,http,!production)));store.put("device",device)
             }
             val result = JSONObject().put("phase",phase).put("firebaseEmulators",!production).put("apiBase",apiBase).put("physicalHardware",false)
+            var currentStep = "init"
+            var rubricUiProfile by mutableStateOf(PresentationProfile.CUIDADOR)
+            var showRubricDeviceScreen by mutableStateOf(false)
+            fun markStep(name: String) {
+                currentStep = name
+                result.put("lastStep", name)
+                File(context.cacheDir, "joint-step.txt").writeText("STEP=$name\nSYNC=${workspace.syncState.value}\n")
+            }
             try {
                 ui.setContent { DispensaludTheme {
                     val session by authVM.session.collectAsStateWithLifecycle()
@@ -149,17 +157,22 @@ class JointProductFlowTest {
                     val state by workspace.state.collectAsStateWithLifecycle()
                     val current = session
                     if (current is AuthSession.Verified) {
+                        val activeProfile = if (phase == "rubric") rubricUiProfile else PresentationProfile.CUIDADOR
                         if (phase == "photos") CompositionLocalProvider(
                             com.dante.dispensalud.ui.components.LocalPrivatePhotoModelFactory provides photoFactory
                         ) { com.dante.dispensalud.ui.components.PrivatePhotoControls("patient:${fixture.getString("patientId")}",
                             "Paciente ficticio",android.net.Uri.fromFile(localPhoto).toString(),allowPick=false) }
-                        else if (phase == "device") DeviceScreen(device)
-                        else AccountWorkspace(current.user,state,workspace::retry,operation.loading,authVM::signOut,
-                            accountContent={},syncContent={ AccountSyncPanel(workspace) })
+                        else if (phase == "device" || showRubricDeviceScreen) DeviceScreen(device, presentationProfile = activeProfile)
+                        else CompositionLocalProvider(LocalPresentationProfile provides activeProfile) {
+                            AccountWorkspace(current.user,state,workspace::retry,operation.loading,authVM::signOut,
+                                accountContent={},syncContent={ AccountSyncPanel(workspace) })
+                        }
                     } else AuthScreen(session,operation,authVM::signIn,authVM::register,authVM::resetPassword,
                         authVM::resendVerification,authVM::refreshSession,authVM::signOut,authVM::clearMessage,{},
-                        selectedProfile=PresentationProfile.USUARIO,onProfileSelected=authVM::selectProfile)
+                        selectedProfile=PresentationProfile.USUARIO,
+                        onProfileSelected=authVM::selectProfile)
                 } }
+                markStep("auth_screen_ready")
                 waitText("Ingresar")
                 click("Usuario")
                 fill("Correo electrónico",fixture.getString("emailA"));fill("Contraseña","invalid-password")
@@ -200,6 +213,208 @@ class JointProductFlowTest {
                     networkDown.set(false);withContext(Dispatchers.Main) { device.refresh() }
                     ui.waitUntil(20000) { !device.state.value.busy && device.state.value.message.isEmpty() }
                     result.put("deviceConnectionErrorVisibleAndRecovered",true)
+                } else if (phase == "rubric") {
+                    markStep("rubric_after_login")
+                    assertTrue(fixture.getString("emailA").endsWith("@example.test"))
+                    assertTrue(fixture.getString("emailB").endsWith("@example.test"))
+                    val ready = workspace.state.value as AccountWorkspaceState.Ready
+                    markStep("rubric_wait_initial_sync")
+                    withTimeout(45000) {
+                        while (workspace.syncState.value.status != SyncStatus.SYNCED || workspace.syncState.value.pendingCount != 0) {
+                            if (workspace.syncState.value.status == SyncStatus.ERROR) {
+                                error("Initial sync failed with state=${workspace.syncState.value}")
+                            }
+                            delay(300)
+                        }
+                    }
+                    markStep("rubric_initial_sync_completed")
+                    suspend fun observePatients() = (ready.session.patients.observeAll().first { it is AppResult.Success } as AppResult.Success).data
+                    val currentPatients = observePatients()
+                    val todayLima = LocalDate.now(DataConventions.zone)
+                    val patient = if (currentPatients.isNotEmpty()) {
+                        currentPatients.first().also {
+                            assertTrue("Cuenta de prueba debe contener solo paciente ficticio", it.nombre.contains("FICTICIO", ignoreCase = true))
+                        }
+                    } else {
+                        markStep("rubric_create_fictitious_patient")
+                        val created = Patient(
+                            id = "rubric-patient-${fixture.getString("uidA").takeLast(8)}",
+                            nombre = "FICTICIO · Rúbrica Móviles",
+                            edad = 68,
+                            notas = "Registro ficticio aislado para verificación de rúbrica",
+                            contactoEmergencia = "Contacto ficticio 000000000",
+                        )
+                        assertTrue(withContext(Dispatchers.IO) { ready.session.patients.create(created) } is AppResult.Success)
+                        withTimeout(30000) { while (observePatients().none { it.id == created.id }) delay(200) }
+                        created
+                    }
+                    markStep("rubric_check_treatments")
+                    suspend fun observeTreatments() = (ready.session.treatments.observeAll(patient.id).first { it is AppResult.Success } as AppResult.Success).data
+                    val existingTreatments = observeTreatments()
+                    val targetSchedule = listOf(LocalTime.of(0, 1), LocalTime.of(23, 58))
+                    val treatment = if (existingTreatments.isNotEmpty()) {
+                        val base = existingTreatments.first()
+                        val updated = base.copy(
+                            horarios = targetSchedule,
+                            fechaInicio = if (base.fechaInicio.isAfter(todayLima)) todayLima else base.fechaInicio,
+                            fechaFin = null,
+                            activo = true,
+                        )
+                        if (updated != base) {
+                            assertTrue(withContext(Dispatchers.IO) { ready.session.treatments.update(updated) } is AppResult.Success)
+                        }
+                        updated
+                    } else {
+                        val createdT = Treatment(
+                            id = "rubric-treatment-${fixture.getString("uidA").takeLast(8)}",
+                            patientId = patient.id,
+                            medicamento = "FICTICIO · Control Rúbrica 10 mg",
+                            dosis = "1 tableta ficticia",
+                            horarios = targetSchedule,
+                            compartimento = 1,
+                            fechaInicio = todayLima,
+                            activo = true,
+                        )
+                        assertTrue(withContext(Dispatchers.IO) { ready.session.treatments.create(createdT) } is AppResult.Success)
+                        createdT
+                    }
+                    markStep("rubric_wait_treatment_sync")
+                    withTimeout(45000) {
+                        while (workspace.syncState.value.pendingCount != 0 || workspace.syncState.value.status != SyncStatus.SYNCED) {
+                            if (workspace.syncState.value.status == SyncStatus.ERROR) {
+                                error("Treatment sync failed with state=${workspace.syncState.value}")
+                            }
+                            delay(300)
+                        }
+                    }
+                    // Ensure at least one due dose exists today in Room for live Gemini summary
+                    markStep("rubric_check_doses")
+                    suspend fun observeDoses() = (ready.session.doses.observeAll().first { it is AppResult.Success } as AppResult.Success).data
+                    val allDosesAfterSync = ready.session.doses.observeAll(HistoryFilter()).first { it is AppResult.Success } as AppResult.Success
+                    val rawDosesCount = allDosesAfterSync.data.size
+                    result.put("syncedPatientsCount", currentPatients.size)
+                        .put("syncedDosesVisibleCount", rawDosesCount)
+                        .put("historicalCollisionId1Present", allDosesAfterSync.data.any { it.id == "76403db3-823e-4ce8-b142-7cbd68463f81" })
+                        .put("historicalCollisionId2Present", allDosesAfterSync.data.any { it.id == "b42a9b4e-63e7-4cd8-8e9e-c6cb35c1841f" })
+                    val nowInstant = clock.instant()
+                    val scheduledDue = todayLima.atTime(0, 1).atZone(DataConventions.zone).toInstant()
+                    val patientDosesToday = observeDoses().filter {
+                        it.patientId == patient.id && it.fechaHoraProgramada.atZone(DataConventions.zone).toLocalDate() == todayLima
+                    }
+                    if (patientDosesToday.none { !it.fechaHoraProgramada.isAfter(nowInstant) }) {
+                        val dueDose = DoseEvent(
+                            id = "rubric-dose-$todayLima-${patient.id.takeLast(6)}",
+                            treatmentId = treatment.id,
+                            patientId = patient.id,
+                            fechaHoraProgramada = scheduledDue,
+                            estado = DoseStatus.PENDING,
+                        )
+                        val createRes = withContext(Dispatchers.IO) { ready.session.doses.create(dueDose) }
+                        assertTrue("Fallo al crear dueDose: $createRes", createRes is AppResult.Success)
+                        markStep("rubric_wait_dose_sync")
+                        withTimeout(45000) {
+                            while (workspace.syncState.value.pendingCount != 0 || workspace.syncState.value.status != SyncStatus.SYNCED) {
+                                if (workspace.syncState.value.status == SyncStatus.ERROR) {
+                                    error("Dose sync failed with state=${workspace.syncState.value}")
+                                }
+                                delay(300)
+                            }
+                        }
+                    }
+                    markStep("rubric_wait_patient_visible_on_dashboard")
+                    waitText(patient.nombre)
+                    screenshot("rubric-01-cuidador-synced")
+                    result.put("firestoreToRoomSynced", true)
+                        .put("patientId", patient.id)
+                        .put("treatmentId", treatment.id)
+                        .put("limaZone", DataConventions.zone.id)
+
+                    // Controlled sync error and recovery
+                    markStep("rubric_controlled_sync_error")
+                    networkDown.set(true)
+                    withContext(Dispatchers.Main) { workspace.syncNow() }
+                    ui.waitUntil(20000) { workspace.syncState.value.status == SyncStatus.ERROR }
+                    ui.onNodeWithText("Error de sincronización", substring = true).assertExists()
+                    assertTrue(observePatients().isNotEmpty())
+                    screenshot("rubric-02-sync-error")
+                    markStep("rubric_controlled_sync_recovery")
+                    networkDown.set(false)
+                    withContext(Dispatchers.Main) { workspace.syncNow() }
+                    ui.waitUntil(25000) { workspace.syncState.value.status == SyncStatus.SYNCED }
+                    result.put("syncConnectionErrorAndRecovery", true)
+
+                    // Controlled Gemini AI connection failure and visible error on DashboardScreen
+                    markStep("rubric_controlled_ai_error")
+                    click("Generar resumen con IA")
+                    waitText("Reintentar resumen")
+                    screenshot("rubric-03-ai-error")
+                    result.put("aiConnectionErrorVisible", true)
+
+                    // Live Gemini inference recovery with real Room counts
+                    markStep("rubric_live_gemini_inference")
+                    aiDown.set(false)
+                    click("Reintentar resumen")
+                    ui.waitUntil(120000) { answers.isNotEmpty() }
+                    val summary = answers.last()
+                    assertTrue("El proveedor debe ser Gemini real: ${summary.provider}", summary.provider.startsWith("gemini-"))
+                    reveal(summary.text)
+                    ui.onNodeWithText(summary.text).assertIsDisplayed()
+                    screenshot("rubric-04-gemini-live-summary")
+                    val snapshot = snapshots.last()
+                    assertEquals(patient.id, snapshot.patientId)
+                    assertTrue(snapshot.activeTreatments >= 1)
+                    assertTrue(snapshot.due >= 1)
+                    result.put("realProvider", summary.provider)
+                        .put("summaryFingerprint", summary.fingerprint)
+                        .put("summaryLength", summary.text.length)
+                        .put("dueFromSyncedRoom", snapshot.due)
+                        .put("takenFromSyncedRoom", snapshot.taken)
+                        .put("pendingFromSyncedRoom", snapshot.pending)
+
+                    // Verify Elder Usuario 3-tab navigation and always-visible CircularPillboxVisualController in Mi pastillero
+                    markStep("rubric_elder_profile_navigation")
+                    ui.runOnIdle { rubricUiProfile = PresentationProfile.USUARIO }
+                    ui.waitForIdle()
+                    waitText("Mi pastillero")
+                    ui.onNodeWithText("Inicio").assertIsDisplayed()
+                    ui.onNodeWithText("Mi pastillero").assertIsDisplayed()
+                    ui.onNodeWithText("Avisos").assertIsDisplayed()
+                    ui.runOnIdle { showRubricDeviceScreen = true }
+                    ui.waitForIdle()
+                    waitText("Controlador visual del pastillero (4 módulos)")
+                    ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
+                    screenshot("rubric-05-usuario-mi-pastillero")
+                    ui.runOnIdle {
+                        showRubricDeviceScreen = false
+                        rubricUiProfile = PresentationProfile.CUIDADOR
+                    }
+                    ui.waitForIdle()
+                    result.put("elderProfileThreeTabsAndControllerVerified", true)
+
+                    // Sign out, verify old session write denial, and verify second account isolation
+                    markStep("rubric_sign_out_and_account_b_isolation")
+                    ui.onNodeWithContentDescription("Cerrar sesión").performClick()
+                    waitText("Ingresar")
+                    assertFalse(ready.session.isActive)
+                    assertTrue(ready.session.patients.update(patient) is AppResult.Failure)
+                    ui.runOnIdle { rubricUiProfile = PresentationProfile.CUIDADOR }
+                    click("Usuario")
+                    fill("Correo electrónico", fixture.getString("emailB"))
+                    fill("Contraseña", fixture.optString("passwordB", fixture.getString("password")))
+                    click("Ingresar")
+                    ui.waitUntil(30000) {
+                        (auth.session.value as? AuthSession.Verified)?.user?.uid == fixture.getString("uidB") &&
+                            (workspace.state.value as? AccountWorkspaceState.Ready)?.session?.uid == fixture.getString("uidB")
+                    }
+                    val other = (workspace.state.value as AccountWorkspaceState.Ready).session
+                    ui.waitUntil(30000) { workspace.syncState.value.status == SyncStatus.SYNCED }
+                    val otherPatients = (other.patients.observeAll().first { it is AppResult.Success } as AppResult.Success).data
+                    assertTrue(otherPatients.none { it.id == patient.id })
+                    assertTrue(ui.onAllNodesWithText(patient.nombre).fetchSemanticsNodes().isEmpty())
+                    screenshot("rubric-06-account-b-isolated")
+                    result.put("secondAccountIsolated", true)
+                        .put("oldSessionWriteDenied", true)
+                    markStep("rubric_completed")
                 } else {
                     val ready = workspace.state.value as AccountWorkspaceState.Ready
                     suspend fun patients() = ready.session.patients.observeAll().first { it is AppResult.Success }
@@ -269,8 +484,12 @@ class JointProductFlowTest {
                 }
                 File(context.cacheDir,"joint-$phase-result.json").writeText(result.toString(2))
             } catch (error: Throwable) {
-                File(context.cacheDir,"joint-failure.txt").writeText(error.toString()+"\n"+workspace.syncState.value+"\n"+
-                    ui.onRoot(useUnmergedTree=true).printToString())
+                File(context.cacheDir,"joint-failure.txt").writeText(
+                    "STEP=$currentStep\n" +
+                    error.stackTraceToString() + "\n" +
+                    workspace.syncState.value + "\n" +
+                    ui.onRoot(useUnmergedTree=true).printToString()
+                )
                 throw error
             } finally {
                 withContext(Dispatchers.Main) { workspace.revoke();store.clear();lifecycle.onActivityStopped(ui.activity) }

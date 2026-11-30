@@ -49,7 +49,7 @@ class AccountDataSessionFactory @Inject constructor(
     fun open(uid: String): AccountDataSession {
         check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La cuenta no está verificada" }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, accountDatabaseName(uid))
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).build()
         try {
             db.openHelper.writableDatabase
             check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La sesión cambió" }

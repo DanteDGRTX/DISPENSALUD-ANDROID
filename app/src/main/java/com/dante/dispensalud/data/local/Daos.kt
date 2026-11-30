@@ -60,7 +60,24 @@ interface DoseDao {
     @Query("SELECT * FROM dose_events WHERE id = :id")
     suspend fun find(id: String): DoseEventEntity?
     @Query("SELECT * FROM dose_events") suspend fun snapshot(): List<DoseEventEntity>
-    @Insert suspend fun insert(dose: DoseEventEntity)
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM dose_events
+            WHERE treatmentId = :treatmentId
+              AND fechaHoraProgramada = :scheduledMillis
+              AND planKey = :planKey
+              AND id NOT IN (SELECT id FROM sync_records WHERE collection = 'doseEvents' AND deleted = 1)
+        )
+    """)
+    suspend fun existsActiveWithPlanKey(treatmentId: String, scheduledMillis: Long, planKey: String): Boolean
+    @Insert suspend fun insertRemote(dose: DoseEventEntity)
+    @Transaction
+    suspend fun insert(dose: DoseEventEntity) {
+        if (existsActiveWithPlanKey(dose.treatmentId, dose.fechaHoraProgramada.toEpochMilli(), dose.planKey)) {
+            throw android.database.sqlite.SQLiteConstraintException("UNIQUE constraint failed: dose_events.treatmentId, dose_events.fechaHoraProgramada, dose_events.planKey")
+        }
+        insertRemote(dose)
+    }
     @Update suspend fun update(dose: DoseEventEntity): Int
 }
 

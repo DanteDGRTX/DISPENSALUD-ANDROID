@@ -11,7 +11,7 @@ import com.dante.dispensalud.data.sync.SyncRecord
 @Database(
     entities = [PatientEntity::class, TreatmentEntity::class, DoseEventEntity::class,
         DeviceStatusEntity::class, AppAlertEntity::class, SeedMarkerEntity::class, SyncRecord::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
@@ -25,6 +25,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
 
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX IF EXISTS index_dose_events_treatmentId_fechaHoraProgramada_planKey")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_dose_events_treatmentId_fechaHoraProgramada_planKey ON dose_events(treatmentId, fechaHoraProgramada, planKey)")
+            }
+        }
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE treatments ADD COLUMN scheduleRevision INTEGER NOT NULL DEFAULT 0")

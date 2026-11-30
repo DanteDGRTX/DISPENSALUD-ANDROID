@@ -73,7 +73,7 @@ class MobileServicesFlowTest {
                 "ownerUid" to user.uid,"id" to patientId,"schemaVersion" to 1,"revision" to 1,"mutationId" to UUID.randomUUID().toString(),"deleted" to false,"updatedAt" to FieldValue.serverTimestamp(),
                 "body" to mapOf("nombre" to "FICTICIO PRIVADO NO ENVIADO AL MODELO","edad" to 50,"foto" to null,"notas" to "","contactoEmergencia" to "Contacto ficticio"))).await()
             val databaseName="mobile-audit-${UUID.randomUUID()}.db"
-            val db=Room.databaseBuilder(context,AppDatabase::class.java,databaseName).addMigrations(AppDatabase.MIGRATION_1_2,AppDatabase.MIGRATION_2_3).build()
+            val db=Room.databaseBuilder(context,AppDatabase::class.java,databaseName).addMigrations(AppDatabase.MIGRATION_1_2,AppDatabase.MIGRATION_2_3,AppDatabase.MIGRATION_3_4).build()
             var current=LocalDate.now(DataConventions.zone).atTime(12,0).atZone(DataConventions.zone).toInstant()
             val clock=object:Clock() { override fun instant()=current;override fun getZone()=DataConventions.zone;override fun withZone(zone:ZoneId)=this }
             val snapshots=mutableListOf<CareSnapshot>();val answers=mutableListOf<CareSummary>();val failures=mutableListOf<AppError>()

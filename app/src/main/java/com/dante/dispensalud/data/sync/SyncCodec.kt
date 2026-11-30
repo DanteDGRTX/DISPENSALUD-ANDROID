@@ -139,7 +139,7 @@ internal object SyncCodec {
                 val old = db.doseDao().find(id); val d = toDose(id, b).toEntity()
                 require(db.treatmentDao().find(d.treatmentId)?.patientId == d.patientId)
                 require(old == null || (old.patientId == d.patientId && old.treatmentId == d.treatmentId && old.fechaHoraProgramada == d.fechaHoraProgramada))
-                if (old == null) db.doseDao().insert(d) else db.doseDao().update(d)
+                if (old == null) db.doseDao().insertRemote(d) else db.doseDao().update(d)
             }
             SyncCollection.ALERTS -> {
                 val old = db.alertDao().find(id); val a = toAlert(id, b).toEntity()
