@@ -10,8 +10,8 @@ Usuario encuentra una ficha elegida, textos grandes y pocas acciones principales
 - [Ficha del proyecto en Vitrina](https://vitrina.xrlabs.lat/proyectos/dispensalud).
 - [Repositorio Android](https://github.com/DanteDGRTX/DISPENSALUD-ANDROID).
 - [Web y API HTTPS](https://www.dispensalud.site).
-- **Video demostrativo de YouTube: pendiente de proporcionar el enlace.**
-
+- https://youtu.be/sv1U4It80nE
+- [Videos de Funcionamiento](https://youtu.be/sv1U4It80nE).
 ## Entrega V3
 
 Versión Android `1.10.0-elder-selection-logical-delete` (`versionCode 13`).
@@ -188,5 +188,5 @@ validación de la versión que se esté ejecutando.
 - [x] Stack tecnológico y arquitectura.
 - [x] Componente de IA y explicación de su implementación.
 - [x] Tres capturas de la app con datos ficticios.
-- [ ] Enlace al video demostrativo de YouTube, pendiente de proporcionar.
+- [x] [Videos de Funcionamiento](https://youtu.be/sv1U4It80nE).
 - [x] [Ficha de DispenSalud en Vitrina](https://vitrina.xrlabs.lat/proyectos/dispensalud).
