@@ -144,4 +144,67 @@ class DashboardViewModelTest {
         assertNull(data(vm).proximaDosis)
         assertTrue(data(vm).alertasRecientes.isEmpty())
     }
+
+    @Test fun `modo seleccion explicita en Usuario solo muestra la ficha elegida por Cuidador y falla cerrado sin elegir o al borrarse`() = runTest {
+        val secondPatient = Fixtures.patient.copy(id = "patient-2", nombre = "Segundo Paciente")
+        val elderRepo = FakeElderPatientRepository(initialPatientId = null)
+        val patientsVm = PatientsViewModel(patients, elderRepo)
+        val vm = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { patientsVm.elderScope.collect() }
+        observe(vm)
+
+        // 1 ficha existente pero sin elección explícita: falla cerrado a Unselected / Empty (NO usa firstOrNull):
+        vm.selectExplicitPatient(null)
+        runCurrent()
+        assertEquals(ElderPatientScope.Unselected, patientsVm.elderScope.value)
+        assertEquals(UiState.Empty, vm.uiState.value)
+
+        // Con 2 fichas y elección explícita de la primera: muestra exclusivamente la elegida:
+        patients.source.result.value = AppResult.Success(listOf(Fixtures.patient, secondPatient))
+        patientsVm.selectForElderUser(Fixtures.patient.id)
+        vm.selectExplicitPatient(Fixtures.patient.id)
+        runCurrent()
+        assertEquals(ElderPatientScope.Selected(Fixtures.patient), patientsVm.elderScope.value)
+        assertEquals(Fixtures.patient, data(vm).patient)
+
+        // Cambiar elección a la segunda ficha reemplaza la anterior:
+        patientsVm.selectForElderUser(secondPatient.id)
+        vm.selectExplicitPatient(secondPatient.id)
+        runCurrent()
+        assertEquals(ElderPatientScope.Selected(secondPatient), patientsVm.elderScope.value)
+        assertEquals(secondPatient, data(vm).patient)
+
+        // Si la ficha elegida deja de existir (p. ej. baja lógica) pero queda otra: pasa a Unselected y Dashboard emite Empty sin elegir al azar:
+        patients.source.result.value = AppResult.Success(listOf(Fixtures.patient))
+        runCurrent()
+        assertEquals(ElderPatientScope.Unselected, patientsVm.elderScope.value)
+        assertEquals(UiState.Empty, vm.uiState.value)
+
+        // 0 fichas: estado NoPatients cerrado:
+        patients.source.result.value = AppResult.Success(emptyList())
+        vm.selectExplicitPatient(null)
+        runCurrent()
+        assertEquals(ElderPatientScope.NoPatients, patientsVm.elderScope.value)
+        assertEquals(UiState.Empty, vm.uiState.value)
+
+        // Mientras la selección está cargando (p. ej. cambio de UID): Loading cerrado:
+        elderRepo.state.value = com.dante.dispensalud.domain.repository.ElderPatientSelectionState.Loading
+        patients.source.result.value = AppResult.Success(listOf(Fixtures.patient))
+        runCurrent()
+        assertEquals(ElderPatientScope.Loading, patientsVm.elderScope.value)
+    }
+
+    @Test fun `AlertsViewModel selectStrictPatient con null emite Empty sin consultar todos los pacientes`() = runTest {
+        val alertsVm = AlertsViewModel(alerts)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { alertsVm.uiState.collect() }
+        alertsVm.selectStrictPatient(null)
+        runCurrent()
+        assertEquals(UiState.Empty, alertsVm.uiState.value)
+        assertEquals(0, alerts.source.starts)
+
+        alertsVm.selectStrictPatient(Fixtures.patient.id)
+        runCurrent()
+        assertTrue(alertsVm.uiState.value is UiState.Success)
+        assertEquals(1, alerts.source.starts)
+    }
 }

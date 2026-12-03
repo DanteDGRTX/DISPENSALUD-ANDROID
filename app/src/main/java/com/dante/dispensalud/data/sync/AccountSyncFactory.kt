@@ -37,12 +37,36 @@ class AccountSyncFactory private constructor(
             return AccountSyncFactory(auth, firestore, profiles, lifecycle, clock, http, endpoint)
         }
     }
-    internal fun create(uid: String, journal: SyncJournal, allowed: () -> Boolean): AccountSyncController {
+    internal fun create(
+        uid: String,
+        journal: SyncJournal,
+        allowed: () -> Boolean,
+        afterSync: (suspend () -> Unit)? = null,
+        extraPendingCount: () -> Int = { 0 },
+    ): AccountSyncController {
         val project = requireNotNull(firestore.app.options.projectId)
         check(project == if (emulator == null) "dispensalud-130f5" else "demo-dispensalud-web") { "Proyecto de sincronización inesperado" }
         val tokens = FirebaseSyncTokens(auth, uid, allowed)
         val remote = if (emulator == null) FirestoreRestTransport(uid, project, tokens, http)
             else FirestoreRestTransport(uid, project, tokens, http, emulator)
-        return AccountSyncController(uid, journal, remote, allowed, lifecycle.foreground, profiles, clock)
+        return AccountSyncController(
+            uid,
+            journal,
+            remote,
+            allowed,
+            lifecycle.foreground,
+            profiles,
+            clock,
+            afterSync = afterSync,
+            extraPendingCount = extraPendingCount,
+        )
+    }
+
+    internal fun createElderPatientRemote(uid: String, allowed: () -> Boolean): ElderPatientRemoteSource {
+        val project = requireNotNull(firestore.app.options.projectId)
+        check(project == if (emulator == null) "dispensalud-130f5" else "demo-dispensalud-web") { "Proyecto de sincronización inesperado" }
+        val tokens = FirebaseSyncTokens(auth, uid, allowed)
+        return if (emulator == null) FirestoreElderPatientRemote(uid, project, tokens, http)
+            else FirestoreElderPatientRemote(uid, project, tokens, http, emulator)
     }
 }

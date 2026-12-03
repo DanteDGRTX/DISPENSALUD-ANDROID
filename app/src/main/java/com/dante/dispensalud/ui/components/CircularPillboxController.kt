@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dante.dispensalud.data.devices.DispenserControl
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.theme.DispenserModulePalette
 import com.dante.dispensalud.viewmodel.DispenserControlTexts
 
 /** Datos resumidos de inventario por casilla física (1..4) provenientes de GET /api/devices/v1/{id}/ y GET /{id}/control/. */
@@ -52,13 +53,6 @@ data class PillboxSlotInventory(
     val handAccessPendingFirmware: Boolean
         get() = isHandAccessMode && decrementOnAccess && !handAccessSupported
 }
-
-private val ModuleLedColors = listOf(
-    Color(0xFFFF5252), // Casilla 1: Rojo coral
-    Color(0xFF29B6F6), // Casilla 2: Azul cian
-    Color(0xFF00E676), // Casilla 3: Verde esmeralda
-    Color(0xFFFFD54F), // Casilla 4: Ámbar
-)
 
 /**
  * Representación visual 3D del dispensador circular DispenSalud de 4 módulos con cúpula superior
@@ -132,8 +126,9 @@ fun CircularPillboxVisualController(
                 .semantics {
                     contentDescription = "Dispensador circular de 4 módulos DispenSalud. " +
                         (1..4).joinToString { s ->
+                            val colorName = DispenserModulePalette.forSlot(s)?.colorName.orEmpty()
                             val lit = if (reportedLeds[s - 1]) "luz encendida" else "luz apagada"
-                            "Módulo $s: $lit"
+                            "Módulo $s ($colorName): $lit"
                         }
                 },
         )
@@ -248,7 +243,8 @@ private fun TactileModuleControlTile(
     modifier: Modifier = Modifier,
 ) {
     val index = slot - 1
-    val moduleColor = ModuleLedColors[index]
+    val moduleVisual = requireNotNull(DispenserModulePalette.forSlot(slot))
+    val moduleColor = moduleVisual.accent
     val reportedLed = control?.reported?.leds?.getOrNull(index)
     val reminderActive = control?.isSlotReminderActive(slot) == true
     val reminderSilenced = control?.isSlotReminderSilenced(slot) == true
@@ -265,11 +261,11 @@ private fun TactileModuleControlTile(
         shape = RoundedCornerShape(18.dp),
         color = DispensaludColors.Background.copy(alpha = 0.7f),
         border = BorderStroke(
-            width = if (reportedLed == true || reminderActive) 2.dp else 1.dp,
+            width = if (reportedLed == true || reminderActive) 2.dp else 1.5.dp,
             color = when {
                 reminderActive -> DispensaludColors.Warning
                 reportedLed == true -> moduleColor
-                else -> DispensaludColors.Border
+                else -> moduleColor.copy(alpha = 0.45f)
             },
         ),
     ) {
@@ -287,7 +283,7 @@ private fun TactileModuleControlTile(
                     modifier = Modifier
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(if (reportedLed == true) moduleColor else moduleColor.copy(alpha = 0.18f))
+                        .background(if (reportedLed == true) moduleColor else moduleColor.copy(alpha = 0.25f))
                         .border(2.dp, moduleColor, CircleShape),
                 )
                 Text(
@@ -297,6 +293,10 @@ private fun TactileModuleControlTile(
                     modifier = Modifier.weight(1f),
                 )
             }
+            StatusBadge(
+                text = "Color ${moduleVisual.colorName}",
+                color = moduleColor,
+            )
             Text(
                 text = when {
                     !hasLinkedDevice -> "Sin equipo vinculado"
@@ -439,15 +439,22 @@ private fun TactileModuleControlTile(
                 enabled = canControl,
                 modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
                 shape = RoundedCornerShape(14.dp),
+                border = if (reportedLed == true && canControl) BorderStroke(1.5.dp, moduleColor) else null,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (reportedLed == true) DispensaludColors.Card else DispensaludColors.PrimaryContainer,
-                    contentColor = DispensaludColors.TextPrimary,
+                    containerColor = if (reportedLed == true) DispensaludColors.Card else moduleVisual.container,
+                    contentColor = if (reportedLed == true) DispensaludColors.TextPrimary else moduleVisual.onContainer,
+                    disabledContainerColor = DispensaludColors.CardElevated,
+                    disabledContentColor = DispensaludColors.TextSecondary,
                 ),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.PowerSettingsNew,
                     contentDescription = null,
-                    tint = if (canControl) moduleColor else DispensaludColors.TextSecondary,
+                    tint = when {
+                        !canControl -> DispensaludColors.TextSecondary
+                        reportedLed == true -> moduleColor
+                        else -> moduleVisual.onContainer
+                    },
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -528,11 +535,12 @@ private fun Pillbox3DCylinderCanvas(
             style = Stroke(width = 1.5.dp.toPx()),
         )
 
-        // 4. Four Front Pill Windows & Four Circular Physical Buttons with Cyan Rings
+        // 4. Four Front Pill Windows & Four Circular Physical Buttons with Module Color Rings
         val buttonsY = screenTop + screenH + h * 0.14f
         val windowY = screenTop + screenH + h * 0.03f
         val slotSpacing = screenW / 4f
         for (i in 0 until 4) {
+            val slotVisual = DispenserModulePalette.slots[i]
             val slotCx = screenLeft + slotSpacing * (i + 0.5f)
             val winW = slotSpacing * 0.66f
             val winH = h * 0.065f
@@ -542,6 +550,13 @@ private fun Pillbox3DCylinderCanvas(
                 size = Size(winW, winH),
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
             )
+            drawRoundRect(
+                color = slotVisual.accent.copy(alpha = if (reportedLeds.getOrElse(i) { false }) 0.95f else 0.55f),
+                topLeft = Offset(slotCx - winW / 2f, windowY),
+                size = Size(winW, winH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
             // Physical button outer dark bezel
             val btnRadius = minOf(slotSpacing * 0.25f, 11.dp.toPx())
             drawCircle(
@@ -549,8 +564,8 @@ private fun Pillbox3DCylinderCanvas(
                 radius = btnRadius,
                 center = Offset(slotCx, buttonsY),
             )
-            // Cyan LED ring around physical button
-            val ringColor = if (reportedLeds.getOrElse(i) { false }) ModuleLedColors[i] else Color(0xFF00B4FF)
+            // Coherent module color LED ring around physical button (1=Azul, 2=Verde, 3=Rojo, 4=Amarillo)
+            val ringColor = if (reportedLeds.getOrElse(i) { false }) slotVisual.accent else slotVisual.accent.copy(alpha = 0.65f)
             drawCircle(
                 color = ringColor,
                 radius = btnRadius * 0.78f,
@@ -602,7 +617,7 @@ private fun Pillbox3DCylinderCanvas(
             Offset(cx + domeRx * 0.42f, topRimY + domeRy * 0.42f), // Casilla 4
         )
         ledPositions.forEachIndexed { idx, pos ->
-            val color = ModuleLedColors[idx]
+            val color = DispenserModulePalette.slots[idx].accent
             val isLit = reportedLeds.getOrElse(idx) { false }
             val isPending = pendingDesired.getOrElse(idx) { false }
             val isReminder = activeReminders.getOrElse(idx) { false }
@@ -622,9 +637,9 @@ private fun Pillbox3DCylinderCanvas(
                 drawCircle(color = Color.White, radius = baseRadius * 0.75f, center = pos)
                 drawCircle(color = color, radius = baseRadius, center = pos, style = Stroke(width = 2.5.dp.toPx()))
             } else {
-                // Unlit LED lens
-                drawCircle(color = color.copy(alpha = 0.28f), radius = baseRadius * 0.8f, center = pos)
-                drawCircle(color = Color.White.copy(alpha = 0.45f), radius = baseRadius * 0.8f, center = pos, style = Stroke(width = 1.dp.toPx()))
+                // Unlit LED lens with coherent module color ring
+                drawCircle(color = color.copy(alpha = 0.35f), radius = baseRadius * 0.8f, center = pos)
+                drawCircle(color = color.copy(alpha = 0.80f), radius = baseRadius * 0.8f, center = pos, style = Stroke(width = 1.5.dp.toPx()))
             }
 
             if (isPending || isReminder) {

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -47,6 +48,7 @@ import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.ui.components.CurvedNavItem
 import com.dante.dispensalud.ui.components.CurvedNavigationBar
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.viewmodel.ElderPatientScope
 
 /** Destinos principales de la barra inferior; las rutas son las mismas del NavHost. */
 internal data class MainDestination(val route: String, val title: String, val icon: ImageVector)
@@ -86,12 +88,49 @@ internal fun isMainDestination(
     profile: PresentationProfile = PresentationProfile.CUIDADOR,
 ): Boolean = selectedMainIndex(destination, profile) >= 0
 
-/** Cambio de pestaña con un solo nivel sobre Inicio: Atrás vuelve a Inicio y conserva el estado. */
+/**
+ * Comprueba si una ruta del NavHost está permitida en el perfil activo.
+ * En Usuario bloquea pantallas de gestión y cualquier ficha distinta a la elegida por el familiar.
+ */
+internal fun isRouteAllowedForProfile(
+    route: String?,
+    patientIdArg: String?,
+    profile: PresentationProfile,
+    elderScope: ElderPatientScope?,
+): Boolean {
+    if (profile == PresentationProfile.CUIDADOR) return true
+    return when (route) {
+        null, HOME_ROUTE, "device", "alerts", "account" -> true
+        "patient/{patientId}" -> when (elderScope) {
+            is ElderPatientScope.Loading -> true
+            is ElderPatientScope.Selected -> elderScope.patient.id == patientIdArg
+            else -> false
+        }
+        else -> false
+    }
+}
+
+/**
+ * Cambio directo entre pestañas principales sin estados restaurados que bloqueen el retorno.
+ * Inicio queda siempre en la base; cualquier otra pestaña vive un solo nivel arriba para que
+ * Atrás vuelva a Inicio y cualquier repetición entre pestañas funcione siempre.
+ */
 internal fun NavController.navigateToMainTab(route: String) {
+    if (currentBackStackEntry?.destination?.route == route) return
+    if (route == HOME_ROUTE) {
+        if (!popBackStack(HOME_ROUTE, inclusive = false)) {
+            navigate(HOME_ROUTE) {
+                popUpTo(graph.id) { inclusive = false; saveState = false }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+        return
+    }
     navigate(route) {
-        popUpTo(HOME_ROUTE) { saveState = true }
+        popUpTo(HOME_ROUTE) { inclusive = false; saveState = false }
         launchSingleTop = true
-        restoreState = true
+        restoreState = false
     }
 }
 
@@ -104,18 +143,25 @@ internal fun DispensaludBottomBar(
 ) {
     val destinations = destinationsForProfile(profile)
     val selected = selectedMainIndex(currentDestination, profile)
+    val currentRoute = currentDestination?.route
     if (profile == PresentationProfile.USUARIO) {
         ElderSimpleBottomBar(
             destinations = destinations,
             selectedIndex = selected,
-            onItemSelected = { index -> if (index != selected) onNavigate(destinations[index].route) },
+            onItemSelected = { index ->
+                val target = destinations[index].route
+                if (index != selected || currentRoute != target) onNavigate(target)
+            },
             modifier = modifier,
         )
     } else {
         CurvedNavigationBar(
             items = mainNavItems,
             selectedIndex = selected,
-            onItemSelected = { index -> if (index != selected) onNavigate(mainDestinations[index].route) },
+            onItemSelected = { index ->
+                val target = mainDestinations[index].route
+                if (index != selected || currentRoute != target) onNavigate(target)
+            },
             modifier = modifier,
         )
     }
@@ -159,6 +205,7 @@ internal fun ElderSimpleBottomBar(
                         modifier = Modifier
                             .weight(tabWeight)
                             .heightIn(min = 64.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .selectable(
                                 selected = isSelected,
                                 role = Role.Tab,

@@ -8,6 +8,9 @@ interface PatientRepository {
     fun observeAll(): Flow<AppResult<List<Patient>>>
     suspend fun create(patient: Patient): AppResult<Unit>
     suspend fun update(patient: Patient): AppResult<Unit>
+    /** Baja lógica en cascada (ficha, tratamientos, dosis y alertas). Nunca borra físicamente registros históricos. */
+    suspend fun delete(patientId: String): AppResult<Unit> =
+        AppResult.Failure(com.dante.dispensalud.domain.AppError(com.dante.dispensalud.domain.ErrorCode.REMOTE, "Eliminación de paciente no disponible en esta fuente"))
 }
 
 interface TreatmentRepository {

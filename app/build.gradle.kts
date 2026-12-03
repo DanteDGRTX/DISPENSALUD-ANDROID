@@ -20,8 +20,8 @@ android {
         applicationId = "com.dante.dispensalud"
         minSdk = 24
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.8.1-room-history-sync-fix"
+        versionCode = 13
+        versionName = "1.10.0-elder-selection-logical-delete"
         buildConfigField("String", "PHOTO_API_BASE_URL", "\"https://www.dispensalud.site\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

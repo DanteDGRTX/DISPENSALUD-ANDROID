@@ -115,11 +115,11 @@ internal class AccountViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
         DashboardViewModel::class.java -> DashboardViewModel(data.patients, data.doses, data.devices, data.alerts, data.treatments, clock, zone)
-        PatientsViewModel::class.java -> PatientsViewModel(data.patients)
+        PatientsViewModel::class.java -> PatientsViewModel(data.patients, data.elderPatient)
         TreatmentViewModel::class.java -> TreatmentViewModel(data.treatments, data.prescriptionAssistant)
         HistoryViewModel::class.java -> HistoryViewModel(data.doses, clock)
         AlertsViewModel::class.java -> AlertsViewModel(data.alerts)
-        DoseActionsViewModel::class.java -> DoseActionsViewModel(data.doses)
+        DoseActionsViewModel::class.java -> DoseActionsViewModel(data.doses, clock)
         CareSummaryViewModel::class.java -> CareSummaryViewModel(data.treatments,data.doses,data.alerts,data.careSummary,clock,zone)
         else -> error("ViewModel de cuenta no admitido")
     } as T

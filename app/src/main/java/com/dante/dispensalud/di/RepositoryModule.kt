@@ -7,6 +7,7 @@ import com.dante.dispensalud.data.repository.*
 import com.dante.dispensalud.domain.repository.*
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
@@ -23,4 +24,8 @@ abstract class RepositoryModule {
     @Binds @Singleton abstract fun alerts(impl: RoomAlertRepository): AlertRepository
     @Binds @Singleton abstract fun remote(impl: DemoRemoteDataSource): RemoteDataSource
     @Binds @Singleton abstract fun prescriptionAssistant(impl: RemotePrescriptionAssistantRepository): PrescriptionAssistantRepository
+
+    companion object {
+        @Provides @Singleton fun elderPatient(): ElderPatientRepository = NoOpElderPatientRepository
+    }
 }

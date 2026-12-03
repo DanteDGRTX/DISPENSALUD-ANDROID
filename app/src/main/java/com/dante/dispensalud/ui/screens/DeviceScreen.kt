@@ -1,7 +1,11 @@
 package com.dante.dispensalud.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -12,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -29,27 +34,55 @@ import com.dante.dispensalud.domain.auth.LocalPresentationProfile
 import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.theme.DispenserModulePalette
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.DeviceUiState
 import com.dante.dispensalud.viewmodel.DeviceViewModel
 import com.dante.dispensalud.viewmodel.DispenserControlTexts
+import com.dante.dispensalud.viewmodel.ElderPatientScope
+import com.dante.dispensalud.viewmodel.LocalElderPatientScope
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
 
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
+private sealed interface ElderDevicePatientScope {
+    data object Loading : ElderDevicePatientScope
+    data object NoPatients : ElderDevicePatientScope
+    data object Unselected : ElderDevicePatientScope
+    data class Selected(val patientId: String) : ElderDevicePatientScope
+    data object Error : ElderDevicePatientScope
+}
+
+private fun resolveElderDevicePatientScope(
+    workspaceScope: ElderPatientScope?,
+    detail: JSONObject?,
+): ElderDevicePatientScope = when (workspaceScope) {
+    ElderPatientScope.Loading -> ElderDevicePatientScope.Loading
+    ElderPatientScope.NoPatients -> ElderDevicePatientScope.NoPatients
+    ElderPatientScope.Unselected -> ElderDevicePatientScope.Unselected
+    is ElderPatientScope.Selected -> ElderDevicePatientScope.Selected(workspaceScope.patient.id)
+    is ElderPatientScope.Error -> ElderDevicePatientScope.Error
+    null -> {
+        val patients = detail?.optJSONArray("patients")
+        when {
+            patients == null || patients.length() == 0 -> ElderDevicePatientScope.NoPatients
+            patients.length() == 1 -> ElderDevicePatientScope.Selected(patients.getJSONObject(0).getString("id"))
+            else -> ElderDevicePatientScope.Unselected
+        }
+    }
+}
+
 @Composable
 fun DeviceScreen(
     model: DeviceViewModel = hiltViewModel(),
     presentationProfile: PresentationProfile = LocalPresentationProfile.current,
+    elderScope: ElderPatientScope? = LocalElderPatientScope.current,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val isElderUser = presentationProfile == PresentationProfile.USUARIO
     val buttonHeight: Dp = if (isElderUser) 60.dp else 52.dp
-    var showAdvanced by rememberSaveable(isElderUser) { mutableStateOf(!isElderUser) }
-    var showElderSetup by rememberSaveable(isElderUser) { mutableStateOf(false) }
-    var showElderLightsAndTests by rememberSaveable(isElderUser) { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var invitation by rememberSaveable { mutableStateOf("") }
 
@@ -69,19 +102,10 @@ fun DeviceScreen(
         ElderDeviceScreenContent(
             model = model,
             state = state,
+            elderScope = elderScope,
             buttonHeight = buttonHeight,
             hasSelectedDevice = hasSelectedDevice,
             hasAnyListedDevice = hasAnyListedDevice,
-            showSetup = showElderSetup,
-            onToggleSetup = { showElderSetup = !showElderSetup },
-            showLightsAndTests = showElderLightsAndTests,
-            onToggleLightsAndTests = { showElderLightsAndTests = !showElderLightsAndTests },
-            showAdvanced = showAdvanced,
-            onToggleAdvanced = { showAdvanced = !showAdvanced },
-            name = name,
-            onNameChange = { name = it },
-            invitation = invitation,
-            onInvitationChange = { invitation = it },
         )
         return
     }
@@ -262,24 +286,38 @@ fun DeviceScreen(
 private fun ElderDeviceScreenContent(
     model: DeviceViewModel,
     state: DeviceUiState,
+    elderScope: ElderPatientScope?,
     buttonHeight: Dp,
     hasSelectedDevice: Boolean,
     hasAnyListedDevice: Boolean,
-    showSetup: Boolean,
-    onToggleSetup: () -> Unit,
-    showLightsAndTests: Boolean,
-    onToggleLightsAndTests: () -> Unit,
-    showAdvanced: Boolean,
-    onToggleAdvanced: () -> Unit,
-    name: String,
-    onNameChange: (String) -> Unit,
-    invitation: String,
-    onInvitationChange: (String) -> Unit,
 ) {
     val control = state.control
     val detail = state.detail
-    val slotAssignments = remember(detail?.toString()) { parseSlotAssignments(detail) }
-    val slotInventories = remember(detail?.toString(), control?.inventory) { parseSlotInventories(detail, control) }
+    val devicePatientScope = remember(elderScope, detail?.toString()) {
+        resolveElderDevicePatientScope(elderScope, detail)
+    }
+    val allowedPatientId = (devicePatientScope as? ElderDevicePatientScope.Selected)?.patientId
+    val restrictHiddenReason = when (devicePatientScope) {
+        ElderDevicePatientScope.NoPatients -> "Aún no hay una ficha registrada"
+        ElderDevicePatientScope.Unselected -> "Falta elegir tu ficha en Cuidador"
+        ElderDevicePatientScope.Loading, ElderDevicePatientScope.Error -> "Cargando ficha elegida"
+        is ElderDevicePatientScope.Selected -> null
+    }
+    val slotAssignments = remember(detail?.toString(), allowedPatientId, restrictHiddenReason) {
+        parseSlotAssignments(
+            detail = detail,
+            restrictToPatientId = allowedPatientId,
+            failClosedLabel = restrictHiddenReason,
+        )
+    }
+    val slotInventories = remember(detail?.toString(), control?.inventory, allowedPatientId, restrictHiddenReason) {
+        parseSlotInventories(
+            detail = detail,
+            control = control,
+            restrictToPatientId = allowedPatientId,
+            failClosedLabel = restrictHiddenReason,
+        )
+    }
 
     Column(
         Modifier
@@ -301,19 +339,24 @@ private fun ElderDeviceScreenContent(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        // Authorized one-time ESP32 credential must always remain visible when generated
-        if (state.credential.isNotEmpty()) {
-            DsCard(borderColor = DispensaludColors.Warning, contentPadding = PaddingValues(20.dp)) {
-                Text(
-                    "Configuración privada del ESP32. Conserva esta clave fuera de capturas públicas.",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(state.credential, style = MaterialTheme.typography.bodyLarge)
-            }
+
+        if (devicePatientScope is ElderDevicePatientScope.Unselected) {
+            InfoBanner(
+                title = "Falta elegir tu ficha",
+                text = "Pide ayuda a un familiar para entrar al perfil Cuidador, abrir Pacientes y pulsar «Mostrar en Usuario» en tu ficha; mientras tanto no se muestran medicamentos ni saldos ajenos.",
+                icon = Icons.Outlined.Info,
+                color = DispensaludColors.Primary,
+            )
+        } else if (devicePatientScope is ElderDevicePatientScope.NoPatients && hasSelectedDevice) {
+            InfoBanner(
+                title = "Aún no hay una ficha registrada",
+                text = "Pide ayuda a un familiar para crear tu ficha y elegirla en Pacientes → Mostrar en Usuario; mientras tanto no se muestran medicamentos ni saldos de otras personas.",
+                icon = Icons.Outlined.Info,
+                color = DispensaludColors.Primary,
+            )
         }
 
-        // Case 1: No linked device yet
+        // Case 1: No linked device yet (sin formularios técnicos ni gestión en perfil Usuario)
         if (!hasSelectedDevice && !hasAnyListedDevice) {
             DsCard(contentPadding = PaddingValues(22.dp)) {
                 Row(
@@ -328,32 +371,19 @@ private fun ElderDeviceScreenContent(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Cuando tengas el equipo o una invitación familiar, pulsa el botón para configurarlo.",
+                            "Pide ayuda a un familiar o cuidador para vincular tu pastillero desde el perfil Cuidador.",
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 26.sp),
                             color = DispensaludColors.TextSecondary,
                         )
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                PrimaryButton(
-                    text = if (showSetup) "Ocultar configuración" else "Configurar pastillero",
-                    onClick = onToggleSetup,
+                SecondaryButton(
+                    text = "Actualizar estado",
+                    onClick = model::refresh,
+                    enabled = !state.busy && !state.controlBusy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    icon = if (showSetup) Icons.Outlined.ExpandLess else Icons.Outlined.Settings,
-                )
-            }
-
-            if (showSetup) {
-                DeviceLinkingFormCard(
-                    name = name,
-                    onNameChange = onNameChange,
-                    invitation = invitation,
-                    onInvitationChange = onInvitationChange,
-                    busy = state.busy,
-                    buttonHeight = buttonHeight,
-                    onCreate = { model.create(name) },
-                    onAccept = { model.accept(invitation) },
-                    onRefresh = model::refresh,
+                    icon = Icons.Outlined.Refresh,
                 )
             }
 
@@ -391,10 +421,9 @@ private fun ElderDeviceScreenContent(
                         enabled = !state.busy && !state.controlBusy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight).padding(vertical = 4.dp),
                     ) {
-                        val lowStockNotice = if (d.getJSONArray("lowStock").length() > 0) " · Reponer contenido" else ""
                         val prefix = if (selected) "Activo: " else ""
                         Text(
-                            prefix + d.getString("name") + lowStockNotice,
+                            prefix + d.getString("name"),
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
                         )
                     }
@@ -418,7 +447,7 @@ private fun ElderDeviceScreenContent(
             }
         }
 
-        // Case 2: Device selected -> Simple summary + 4 compartment cards + secondary sections
+        // Case 2: Device selected -> Simple summary + 3D visual controller + 4 colored compartment cards
         if (control != null || detail != null) {
             val deviceName = control?.name ?: detail?.optString("name").orEmpty()
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
@@ -538,7 +567,7 @@ private fun ElderDeviceScreenContent(
                 isOnlineForActions = connStatusForController == "online",
             )
 
-            // 2. Four simple, understandable compartment cards (1..4) with estimated inventory counter
+            // 2. Four simple, understandable compartment cards (1..4) with coherent module colors & estimated inventory
             Text(
                 "Casillas de tu pastillero (1 a 4)",
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
@@ -546,6 +575,7 @@ private fun ElderDeviceScreenContent(
             )
             (1..4).forEach { slot ->
                 val index = slot - 1
+                val moduleVisual = requireNotNull(DispenserModulePalette.forSlot(slot))
                 val rep = control?.reported
                 val reportedLed = rep?.leds?.getOrNull(index)
                 val reportedSensor = rep?.sensors?.getOrNull(index)
@@ -555,26 +585,40 @@ private fun ElderDeviceScreenContent(
                 val desiredSlot = control?.desired?.get(slot)
                 val latestCommand = control?.commandForDesired(slot)
                 val desiredEffectiveStatus = control?.desiredSlotEffectiveStatus(slot, effectiveNow)
-                val assignmentText = slotAssignments[slot] ?: "Sin medicamento asignado"
+                val assignmentText = slotAssignments[slot] ?: (restrictHiddenReason ?: "Sin medicamento asignado")
                 val inventory = slotInventories[slot]
 
                 DsCard(
                     borderColor = when {
                         reminderActive || inventory?.isLowStock == true -> DispensaludColors.Warning
-                        reportedLed == true -> DispensaludColors.Success
-                        else -> DispensaludColors.Border
+                        reportedLed == true -> moduleVisual.accent
+                        else -> moduleVisual.accent.copy(alpha = 0.45f)
                     },
                     contentPadding = PaddingValues(20.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Casilla $slot",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
-                            fontWeight = FontWeight.Bold,
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(if (reportedLed == true) moduleVisual.accent else moduleVisual.accent.copy(alpha = 0.25f))
+                                    .border(2.dp, moduleVisual.accent, CircleShape),
+                            )
+                            Text(
+                                text = "Casilla $slot",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        StatusBadge(
+                            text = "Color ${moduleVisual.colorName}",
+                            color = moduleVisual.accent,
                         )
                         StatusBadge(
                             text = when (reportedLed) {
@@ -583,7 +627,7 @@ private fun ElderDeviceScreenContent(
                                 null -> "Sin reporte"
                             },
                             color = when (reportedLed) {
-                                true -> DispensaludColors.Success
+                                true -> moduleVisual.accent
                                 false -> DispensaludColors.TextSecondary
                                 null -> DispensaludColors.Warning
                             },
@@ -713,110 +757,18 @@ private fun ElderDeviceScreenContent(
                     }
                 }
             }
-
-            // 3. Secondary section: Luces y pruebas del pastillero (closed by default)
-            DsCard(contentPadding = PaddingValues(20.dp)) {
-                Text(
-                    "Luces y pruebas del pastillero",
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Encender o apagar cada luz, probar las 4 luces, modo de prueba y actividad de sensores.",
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
-                    color = DispensaludColors.TextSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                SecondaryButton(
-                    text = if (showLightsAndTests) "Ocultar luces y pruebas" else "Abrir luces y pruebas",
-                    onClick = onToggleLightsAndTests,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                    icon = if (showLightsAndTests) Icons.Outlined.ExpandLess else Icons.Outlined.Lightbulb,
-                )
-                if (showLightsAndTests) {
-                    Spacer(Modifier.height(16.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        DispenserControlSection(
-                            state = state,
-                            control = control,
-                            detail = detail,
-                            isElderUser = true,
-                            buttonHeight = buttonHeight,
-                            onSetLed = { slot, on -> model.setLed(slot, on) },
-                            onSilenceReminder = { slot -> model.silenceReminder(slot) },
-                            onRetryCommand = model::retryLastCommand,
-                            onDismissRetry = model::dismissRetryCommand,
-                        )
-                        if (control != null) {
-                            DispenserTestAndDiagnosticsCard(
-                                control = control,
-                                effectiveNow = effectiveNow,
-                                isOnlineForActions = connStatusForController == "online",
-                                busy = state.busy || state.controlBusy,
-                                buttonHeight = buttonHeight,
-                                onRequestStatus = model::requestStatus,
-                                onRunLedTest = { model.runLedTest() },
-                                onRunBuzzerTest = { model.runBuzzerTest() },
-                                onSetTestMode = { enabled -> model.setTestMode(enabled) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Secondary section: Configuración y opciones avanzadas (closed by default)
-        DsCard(contentPadding = PaddingValues(20.dp)) {
-            Text(
-                "Configuración y opciones avanzadas",
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Asignación de medicamentos a casillas, stock, horarios, familia, claves y vinculación.",
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
-                color = DispensaludColors.TextSecondary,
-            )
-            Spacer(Modifier.height(12.dp))
-            SecondaryButton(
-                text = if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas",
-                onClick = onToggleAdvanced,
-                modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-                icon = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
-            )
-        }
-
-        if (showAdvanced) {
-            detail?.let { d ->
-                DeviceAdvancedConfigurationSection(
-                    detail = d,
-                    busy = state.busy,
-                    buttonHeight = buttonHeight,
-                    onSaveSlots = model::saveSlots,
-                    onSaveSchedule = model::saveSchedule,
-                    onInvite = model::invite,
-                    onRotate = model::rotate,
-                    onRemoveMember = model::removeMember,
-                )
-            }
-            DeviceLinkingFormCard(
-                name = name,
-                onNameChange = onNameChange,
-                invitation = invitation,
-                onInvitationChange = onInvitationChange,
-                busy = state.busy,
-                buttonHeight = buttonHeight,
-                onCreate = { model.create(name) },
-                onAccept = { model.accept(invitation) },
-                onRefresh = model::refresh,
-            )
         }
     }
 }
 
-private fun parseSlotAssignments(detail: JSONObject?): Map<Int, String> {
+private fun parseSlotAssignments(
+    detail: JSONObject?,
+    restrictToPatientId: String? = null,
+    failClosedLabel: String? = null,
+): Map<Int, String> {
+    if (failClosedLabel != null) {
+        return (1..4).associateWith { failClosedLabel }
+    }
     if (detail == null) return emptyMap()
     val treatments = detail.getJSONArray("treatments").objects().associateBy { it.getString("id") }
     val patients = detail.getJSONArray("patients").objects().associateBy { it.getString("id") }
@@ -824,17 +776,40 @@ private fun parseSlotAssignments(detail: JSONObject?): Map<Int, String> {
         val slotNum = s.getInt("slot")
         val tId = if (s.isNull("treatmentId")) null else s.getString("treatmentId")
         val t = tId?.let { treatments[it] }
-        val p = t?.let { patients[it.getString("patientId")] }
-        val label = if (t != null) {
-            "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
-        } else {
-            "Sin medicamento asignado"
+        val ownerPatientId = t?.optString("patientId")
+        val label = when {
+            t == null -> "Sin medicamento asignado"
+            restrictToPatientId != null && ownerPatientId != restrictToPatientId -> "Casilla reservada para otra persona"
+            restrictToPatientId != null -> t.getString("medicamento")
+            else -> {
+                val p = ownerPatientId?.let { patients[it] }
+                "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
+            }
         }
         slotNum to label
     }
 }
 
-private fun parseSlotInventories(detail: JSONObject?, control: DispenserControl? = null): Map<Int, PillboxSlotInventory> {
+private fun parseSlotInventories(
+    detail: JSONObject?,
+    control: DispenserControl? = null,
+    restrictToPatientId: String? = null,
+    failClosedLabel: String? = null,
+): Map<Int, PillboxSlotInventory> {
+    if (failClosedLabel != null) {
+        return (1..4).associateWith { slotNum ->
+            PillboxSlotInventory(
+                slot = slotNum,
+                treatmentId = null,
+                medicineLabel = failClosedLabel,
+                stock = 0,
+                threshold = 0,
+                units = 1,
+                decrementOnAccess = false,
+                isLowStock = false,
+            )
+        }
+    }
     if (detail == null && (control == null || control.inventory.isEmpty())) return emptyMap()
     val treatments = detail?.optJSONArray("treatments")?.objects()?.associateBy { it.getString("id") }.orEmpty()
     val patients = detail?.optJSONArray("patients")?.objects()?.associateBy { it.getString("id") }.orEmpty()
@@ -848,24 +823,30 @@ private fun parseSlotInventories(detail: JSONObject?, control: DispenserControl?
     return (1..4).associateWith { slotNum ->
         val s = detailSlots[slotNum]
         val cInv = controlInv[slotNum]
-        val tId = if (s != null && !s.isNull("treatmentId")) s.getString("treatmentId") else null
-        val t = tId?.let { treatments[it] }
-        val p = t?.let { patients[it.getString("patientId")] }
-        val label = if (t != null) {
-            "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
-        } else {
-            "Sin medicamento asignado"
+        val rawTId = if (s != null && !s.isNull("treatmentId")) s.getString("treatmentId") else null
+        val t = rawTId?.let { treatments[it] }
+        val ownerPatientId = t?.optString("patientId")
+        val foreignSlot = restrictToPatientId != null && t != null && ownerPatientId != restrictToPatientId
+        val visibleTId = if (foreignSlot) null else rawTId
+        val label = when {
+            foreignSlot -> "Casilla reservada para otra persona"
+            t != null && restrictToPatientId != null -> t.getString("medicamento")
+            t != null -> {
+                val p = ownerPatientId?.let { patients[it] }
+                "${t.getString("medicamento")} · ${p?.getString("name") ?: "Paciente asignado"}"
+            }
+            else -> "Sin medicamento asignado"
         }
-        val stock = cInv?.stock ?: s?.optInt("stock", 0) ?: 0
-        val threshold = cInv?.threshold ?: s?.optInt("threshold", 3) ?: 3
-        val units = cInv?.units ?: s?.optInt("units", 1) ?: 1
-        val decrement = cInv?.decrementOnAccess ?: s?.optBoolean("decrementOnAccess", false) ?: false
-        val stockMode = cInv?.stockMode ?: s?.optString("stockMode", "SCHEDULED_ACCESS")?.ifBlank { "SCHEDULED_ACCESS" } ?: "SCHEDULED_ACCESS"
-        val handSupported = cInv?.handAccessSupported ?: handSupportedFromCaps
-        val isLow = cInv?.lowStock ?: (tId != null && (slotNum in lowStockSet || stock <= threshold))
+        val stock = if (foreignSlot) 0 else (cInv?.stock ?: s?.optInt("stock", 0) ?: 0)
+        val threshold = if (foreignSlot) 0 else (cInv?.threshold ?: s?.optInt("threshold", 3) ?: 3)
+        val units = if (foreignSlot) 1 else (cInv?.units ?: s?.optInt("units", 1) ?: 1)
+        val decrement = if (foreignSlot) false else (cInv?.decrementOnAccess ?: s?.optBoolean("decrementOnAccess", false) ?: false)
+        val stockMode = if (foreignSlot) "SCHEDULED_ACCESS" else (cInv?.stockMode ?: s?.optString("stockMode", "SCHEDULED_ACCESS")?.ifBlank { "SCHEDULED_ACCESS" } ?: "SCHEDULED_ACCESS")
+        val handSupported = if (foreignSlot) false else (cInv?.handAccessSupported ?: handSupportedFromCaps)
+        val isLow = if (foreignSlot) false else (cInv?.lowStock ?: (visibleTId != null && (slotNum in lowStockSet || stock <= threshold)))
         PillboxSlotInventory(
             slot = slotNum,
-            treatmentId = tId,
+            treatmentId = visibleTId,
             medicineLabel = label,
             stock = stock,
             threshold = threshold,
@@ -875,61 +856,6 @@ private fun parseSlotInventories(detail: JSONObject?, control: DispenserControl?
             stockMode = stockMode,
             handAccessSupported = handSupported,
         )
-    }
-}
-
-@Composable
-private fun DeviceLinkingFormCard(
-    name: String,
-    onNameChange: (String) -> Unit,
-    invitation: String,
-    onInvitationChange: (String) -> Unit,
-    busy: Boolean,
-    buttonHeight: Dp,
-    onCreate: () -> Unit,
-    onAccept: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    DsCard(contentPadding = PaddingValues(20.dp)) {
-        Text("Vincular o unirse a un pastillero", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
-            label = { Text("Nombre de nuevo equipo") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = onCreate,
-            enabled = !busy && name.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-        ) {
-            Text("Vincular equipo")
-        }
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            value = invitation,
-            onValueChange = onInvitationChange,
-            label = { Text("Invitación familiar") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onAccept,
-            enabled = !busy && invitation.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-        ) {
-            Text("Unirme a la familia")
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onRefresh,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
-        ) {
-            Text("Actualizar")
-        }
     }
 }
 
@@ -1361,6 +1287,7 @@ private fun DispenserControlSection(
         val isOnlineForSlots = control != null && state.visibleConnectionStatus(nowElapsedForSlots) == "online"
         (1..4).forEach { slot ->
             val index = slot - 1
+            val moduleVisual = requireNotNull(DispenserModulePalette.forSlot(slot))
             val rep = control?.reported
             val reportedLed = rep?.leds?.getOrNull(index)
             val reportedSensor = rep?.sensors?.getOrNull(index)
@@ -1382,23 +1309,36 @@ private fun DispenserControlSection(
             DsCard(
                 borderColor = when {
                     reminderActive || slotInventory?.isLowStock == true -> DispensaludColors.Warning
-                    reportedLed == true -> DispensaludColors.Success
-                    else -> DispensaludColors.Border
+                    reportedLed == true -> moduleVisual.accent
+                    else -> moduleVisual.accent.copy(alpha = 0.45f)
                 },
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Casilla $slot", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Compartimento físico $slot de 4 · $assignmentText",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DispensaludColors.TextSecondary,
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(if (reportedLed == true) moduleVisual.accent else moduleVisual.accent.copy(alpha = 0.25f))
+                                .border(2.dp, moduleVisual.accent, CircleShape),
                         )
+                        Column(Modifier.weight(1f)) {
+                            Text("Casilla $slot", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "Compartimento físico $slot de 4 · $assignmentText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DispensaludColors.TextSecondary,
+                            )
+                        }
                     }
+                    StatusBadge(
+                        text = "Color ${moduleVisual.colorName}",
+                        color = moduleVisual.accent,
+                    )
                     StatusBadge(
                         text = when (reportedLed) {
                             true -> "Luz informada: Encendida"
@@ -1406,7 +1346,7 @@ private fun DispenserControlSection(
                             null -> "Luz informada: Sin reporte"
                         },
                         color = when (reportedLed) {
-                            true -> DispensaludColors.Success
+                            true -> moduleVisual.accent
                             false -> DispensaludColors.TextSecondary
                             null -> DispensaludColors.Warning
                         },
@@ -1571,6 +1511,12 @@ private fun DispenserControlSection(
                         onClick = { onSetLed(slot, true) },
                         enabled = canControlSlot,
                         modifier = Modifier.weight(1f).heightIn(min = buttonHeight),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = moduleVisual.container,
+                            contentColor = moduleVisual.onContainer,
+                            disabledContainerColor = DispensaludColors.CardElevated,
+                            disabledContentColor = DispensaludColors.TextSecondary,
+                        ),
                     ) {
                         Text("Encender luz casilla $slot")
                     }
@@ -1578,6 +1524,10 @@ private fun DispenserControlSection(
                         onClick = { onSetLed(slot, false) },
                         enabled = canControlSlot,
                         modifier = Modifier.weight(1f).heightIn(min = buttonHeight),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (canControlSlot) moduleVisual.accent else DispensaludColors.Border,
+                        ),
                     ) {
                         Text("Apagar luz casilla $slot")
                     }
@@ -1859,9 +1809,31 @@ private fun SlotEditor(slot: JSONObject,treatments: List<JSONObject>,patients: L
         }
     }
     var expanded by remember { mutableStateOf(false) }
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    val slotNum = slot.getInt("slot")
+    val moduleVisual = DispenserModulePalette.forSlot(slotNum)
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, moduleVisual?.accent?.copy(alpha = 0.55f) ?: DispensaludColors.Border),
+    ) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text("Casilla "+slot.getInt("slot"),style=MaterialTheme.typography.titleMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (moduleVisual != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(moduleVisual.accent)
+                            .border(1.dp, DispensaludColors.TextPrimary.copy(alpha = 0.35f), CircleShape),
+                    )
+                }
+                Text("Casilla $slotNum", style = MaterialTheme.typography.titleMedium)
+            }
+            if (moduleVisual != null) {
+                StatusBadge("Color ${moduleVisual.colorName}", moduleVisual.accent)
+            }
             Box {
                 OutlinedButton(onClick={expanded=true},enabled=enabled&&canAssign) { Text(treatments.find { it.getString("id")==selected }?.let{t->t.getString("medicamento")+" · "+(patients.find { it.getString("id")==t.getString("patientId") }?.getString("name")?:"Persona asignada") }?:"Sin asignar") }
                 DropdownMenu(expanded,{expanded=false}) {

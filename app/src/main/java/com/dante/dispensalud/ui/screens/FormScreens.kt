@@ -4,8 +4,12 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -25,6 +30,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -35,6 +41,7 @@ import com.dante.dispensalud.domain.model.Patient
 import com.dante.dispensalud.domain.model.Treatment
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.theme.DispenserModulePalette
 import com.dante.dispensalud.ui.util.*
 import com.dante.dispensalud.viewmodel.*
 
@@ -435,7 +442,49 @@ private fun TreatmentForm(patientId: String, original: Treatment?, vm: Treatment
                 title = "Reasignación de casilla física requerida",
             )
         }
-        FormField(compartment, { compartment = it; error = null }, "Casilla física *", !busy && !extracting, KeyboardType.Number, "Casilla del 1 al 4")
+        FormField(compartment, { compartment = it; error = null }, "Casilla física *", !busy && !extracting, KeyboardType.Number, "Casilla del 1 al 4 (1 Azul, 2 Verde, 3 Rojo, 4 Amarillo)")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DispenserModulePalette.slots.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pair.forEach { moduleVisual ->
+                        val isSelected = compartment.trim().toIntOrNull() == moduleVisual.slot
+                        val enabled = !busy && !extracting
+                        OutlinedButton(
+                            onClick = { compartment = moduleVisual.slot.toString(); error = null },
+                            enabled = enabled,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (enabled) moduleVisual.accent else DispensaludColors.Border,
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isSelected) moduleVisual.container else DispensaludColors.Card,
+                                contentColor = if (isSelected) moduleVisual.onContainer else DispensaludColors.TextPrimary,
+                                disabledContainerColor = DispensaludColors.CardElevated,
+                                disabledContentColor = DispensaludColors.TextSecondary,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) moduleVisual.onContainer else moduleVisual.accent)
+                                    .border(1.dp, moduleVisual.accent, CircleShape),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${moduleVisual.slot} · ${moduleVisual.colorName}",
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         FormField(start, { start = it; error = null }, "Fecha de inicio *", !busy && !extracting, hint = "AAAA-MM-DD, por ejemplo ${Formats.today()}")
         FormField(end, { end = it; error = null }, "Fecha final (opcional)", !busy && !extracting, hint = "AAAA-MM-DD. Deja vacío si no hay fecha final.", last = true)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

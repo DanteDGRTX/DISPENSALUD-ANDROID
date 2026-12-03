@@ -74,17 +74,17 @@ class IntegratedAccountFlowTest {
             ui.onNodeWithText("PRUEBA UI INTEGRADA").performClick();waitText("Editar paciente")
             reveal("Editar paciente");ui.onNodeWithText("Editar paciente").performClick();waitText("Nombre completo *")
             ui.onNodeWithText("Nombre completo *").performScrollTo().performTextReplacement("PRUEBA UI EDITADA")
-            ui.onNodeWithText("Guardar paciente").performScrollTo().performClick();waitText("PRUEBA UI EDITADA")
+            ui.onNodeWithText("Guardar paciente").performScrollTo().performClick();waitText("Detalle del paciente");waitText("PRUEBA UI EDITADA")
             ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
-            ui.waitForIdle()
+            waitText("Historial")
             ui.onNodeWithText("Historial",useUnmergedTree=true).performClick();waitText("Eventos registrados · horario de Lima")
             reveal("Registrar toma");ui.onNodeWithText("Registrar toma").performClick();waitText("Confirmar toma manual")
             // Cancelar no registra ningún resultado.
-            ui.onNodeWithText("Cancelar").performClick()
+            ui.onNodeWithText("Cancelar").performScrollTo().performClick()
             runBlocking(Dispatchers.IO) { assertTrue((session.doses.observeAll().first() as AppResult.Success).data.all { it.estado==DoseStatus.PENDING }) }
             reveal("Registrar toma");ui.onNodeWithText("Registrar toma").performClick();waitText("Confirmar toma manual")
             current=Instant.now().truncatedTo(ChronoUnit.MILLIS)
-            ui.onNodeWithText("Confirmar toma",substring=false).performClick()
+            ui.onNodeWithText("Confirmar toma",substring=false).performScrollTo().performClick()
             waitText("Registro manual")
             reveal("1 tomadas de 1 dosis cuyo horario ya llegó.")
             waitText("1 tomadas de 1 dosis cuyo horario ya llegó.")

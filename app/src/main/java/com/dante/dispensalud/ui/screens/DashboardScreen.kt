@@ -1,9 +1,12 @@
 package com.dante.dispensalud.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -12,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +27,7 @@ import com.dante.dispensalud.domain.auth.PresentationProfile
 import com.dante.dispensalud.domain.model.DoseStatus
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.theme.DispenserModulePalette
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.*
 
@@ -43,37 +48,42 @@ fun DashboardScreen(
     presentationProfile: PresentationProfile = LocalPresentationProfile.current,
 ) {
     val isElderUser = presentationProfile == PresentationProfile.USUARIO
-    var showAdvanced by rememberSaveable(isElderUser) { mutableStateOf(false) }
     val state by vm.uiState.collectAsStateWithLifecycle()
-    // Keep inference observed for the whole screen; scrolling a lazy card must not cancel it.
-    val summaryState = if (summary == null) CareSummaryState.Idle else summary.state.collectAsStateWithLifecycle().value
+    val operation by vm.operationState.collectAsStateWithLifecycle()
+    val patients by patientsVM.uiState.collectAsStateWithLifecycle()
+    val elderSelection by patientsVM.elderSelection.collectAsStateWithLifecycle()
+    val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
+    val elderScope = LocalElderPatientScope.current ?: resolveElderPatientScope(patients, elderSelection)
+    // Keep inference observed for the whole screen in Cuidador; scrolling a lazy card must not cancel it.
+    val summaryState = if (summary == null || isElderUser) CareSummaryState.Idle else summary.state.collectAsStateWithLifecycle().value
     val summaryPatient = (state as? UiState.Success)?.data?.patient?.id
-    LaunchedEffect(summary, summaryPatient, state is UiState.Error, state == UiState.Empty) {
-        if (state is UiState.Success || state is UiState.Error || state == UiState.Empty) {
+    LaunchedEffect(isElderUser, summary, summaryPatient, state is UiState.Error, state == UiState.Empty) {
+        if (!isElderUser && (state is UiState.Success || state is UiState.Error || state == UiState.Empty)) {
             summary?.selectPatient(summaryPatient)
         }
     }
-    val operation by vm.operationState.collectAsStateWithLifecycle()
-    val patients by patientsVM.uiState.collectAsStateWithLifecycle()
-    val treatments by treatmentsVM.uiState.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(selected) {
-        // Null means "first available" in this selector, not "no patient".
-        // The resolved DashboardData.patient above is the sole summary authority,
-        // including when this screen returns with a retained successful state.
-        vm.selectPatient(selected)
-        treatmentsVM.selectPatient(selected)
+    val activeElderPatientId = elderScope.activePatientId
+    LaunchedEffect(isElderUser, activeElderPatientId, selected) {
+        if (isElderUser) {
+            vm.selectExplicitPatient(activeElderPatientId)
+            if (activeElderPatientId != null) {
+                treatmentsVM.selectPatient(activeElderPatientId)
+            }
+        } else {
+            // Null means "first available" in Cuidador selector, not "no patient".
+            vm.selectPatient(selected)
+            treatmentsVM.selectPatient(selected)
+        }
     }
-    val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty().associateBy { it.id }
-    val patientsList = (patients as? UiState.Success)?.data.orEmpty()
+    val treatmentMap = (treatments as? UiState.Success)?.data.orEmpty()
+        .filter { !isElderUser || it.patientId == activeElderPatientId }
+        .associateBy { it.id }
 
     if (isElderUser) {
         ElderDashboardContent(
+            elderScope = elderScope,
             state = state,
-            patients = patients,
-            patientsList = patientsList,
-            selectedPatientId = selected,
-            onSelectPatient = { selected = it },
             onRetryPatients = patientsVM::retry,
             onRetryDashboard = vm::retry,
             treatmentMap = treatmentMap,
@@ -81,16 +91,9 @@ fun DashboardScreen(
             onRetryTreatments = treatmentsVM::retry,
             demoMode = demoMode,
             doseActions = doseActions,
-            summary = summary,
-            summaryState = summaryState,
-            showAdvanced = showAdvanced,
-            onToggleAdvanced = { showAdvanced = !showAdvanced },
-            onPatients = onPatients,
             onTreatments = onTreatments,
             onAlerts = onAlerts,
             onDevice = onDevice,
-            onHistory = onHistory,
-            onAccount = onAccount,
         )
         return
     }
@@ -98,9 +101,14 @@ fun DashboardScreen(
     var recordingCuidadorDose by remember { mutableStateOf<Pair<com.dante.dispensalud.domain.model.DoseEvent, Boolean>?>(null) }
     val activeCuidadorDialog = recordingCuidadorDose
     if (activeCuidadorDialog != null && doseActions != null) {
-        ManualDoseDialog(activeCuidadorDialog.first, activeCuidadorDialog.second, doseActions) {
-            recordingCuidadorDose = null
-        }
+        ManualDoseDialog(
+            dose = activeCuidadorDialog.first,
+            omitted = activeCuidadorDialog.second,
+            vm = doseActions,
+            medicineLabel = treatmentMap[activeCuidadorDialog.first.treatmentId]?.medicamento,
+            presentationProfile = PresentationProfile.CUIDADOR,
+            onClose = { recordingCuidadorDose = null },
+        )
     }
 
     LazyColumn(
@@ -162,9 +170,14 @@ fun DashboardScreen(
                     }
                     if (duePendingDose != null && doseActions != null) {
                         val dueTreatment = treatmentMap[duePendingDose.treatmentId]
+                        val dueModuleVisual = dueTreatment?.compartimento?.let { DispenserModulePalette.forSlot(it) }
                         Spacer(Modifier.height(10.dp))
-                        DsCard(glow = true) {
+                        DsCard(glow = true, borderColor = dueModuleVisual?.accent ?: DispensaludColors.Primary) {
                             StatusBadge("Dosis lista para confirmar", DispensaludColors.Warning)
+                            if (dueModuleVisual != null) {
+                                Spacer(Modifier.height(6.dp))
+                                StatusBadge("Casilla ${dueModuleVisual.slot} · ${dueModuleVisual.colorName}", dueModuleVisual.accent)
+                            }
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 dueTreatment?.medicamento ?: "Medicamento programado",
@@ -175,7 +188,10 @@ fun DashboardScreen(
                                 listOfNotNull(
                                     dueTreatment?.dosis?.takeIf { it.isNotBlank() },
                                     "Programada: ${Formats.time(duePendingDose.fechaHoraProgramada)}",
-                                    dueTreatment?.compartimento?.let { "Casilla $it" },
+                                    dueTreatment?.compartimento?.let {
+                                        val colorSuffix = DispenserModulePalette.forSlot(it)?.colorName?.let { name -> " ($name)" }.orEmpty()
+                                        "Casilla $it$colorSuffix"
+                                    },
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DispensaludColors.TextSecondary,
@@ -262,11 +278,8 @@ fun DashboardScreen(
 
 @Composable
 private fun ElderDashboardContent(
+    elderScope: ElderPatientScope,
     state: UiState<com.dante.dispensalud.domain.model.DashboardData>,
-    patients: UiState<List<com.dante.dispensalud.domain.model.Patient>>,
-    patientsList: List<com.dante.dispensalud.domain.model.Patient>,
-    selectedPatientId: String?,
-    onSelectPatient: (String?) -> Unit,
     onRetryPatients: () -> Unit,
     onRetryDashboard: () -> Unit,
     treatmentMap: Map<String, com.dante.dispensalud.domain.model.Treatment>,
@@ -274,22 +287,36 @@ private fun ElderDashboardContent(
     onRetryTreatments: () -> Unit,
     demoMode: Boolean,
     doseActions: DoseActionsViewModel?,
-    summary: CareSummaryViewModel?,
-    summaryState: CareSummaryState,
-    showAdvanced: Boolean,
-    onToggleAdvanced: () -> Unit,
-    onPatients: () -> Unit,
     onTreatments: (String) -> Unit,
     onAlerts: () -> Unit,
     onDevice: (() -> Unit)?,
-    onHistory: (() -> Unit)?,
-    onAccount: (() -> Unit)?,
 ) {
     val now = rememberNow()
     var recordingDose by remember { mutableStateOf<Pair<com.dante.dispensalud.domain.model.DoseEvent, Boolean>?>(null) }
-    val activeDialog = recordingDose
+    val activeSelectedPatientId = (elderScope as? ElderPatientScope.Selected)?.patient?.id
+    val currentActiveSelectedId = rememberUpdatedState(activeSelectedPatientId)
+    LaunchedEffect(activeSelectedPatientId, recordingDose) {
+        val dialogDose = recordingDose?.first ?: return@LaunchedEffect
+        if (activeSelectedPatientId == null || dialogDose.patientId != activeSelectedPatientId) {
+            recordingDose = null
+        }
+    }
+    val activeDialog = recordingDose?.takeIf { (dose, _) ->
+        activeSelectedPatientId != null && dose.patientId == activeSelectedPatientId
+    }
     if (activeDialog != null && doseActions != null) {
-        ManualDoseDialog(activeDialog.first, activeDialog.second, doseActions) { recordingDose = null }
+        ManualDoseDialog(
+            dose = activeDialog.first,
+            omitted = activeDialog.second,
+            vm = doseActions,
+            medicineLabel = treatmentMap[activeDialog.first.treatmentId]?.medicamento ?: "Medicamento programado",
+            presentationProfile = PresentationProfile.USUARIO,
+            canConfirm = {
+                val liveId = currentActiveSelectedId.value
+                liveId != null && activeDialog.first.patientId == liveId
+            },
+            onClose = { recordingDose = null },
+        )
     }
 
     Column(
@@ -299,218 +326,201 @@ private fun ElderDashboardContent(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        val patientName = (state as? UiState.Success)?.data?.patient?.nombre
+        val selectedPatient = (elderScope as? ElderPatientScope.Selected)?.patient
         ScreenHeading(
-            title = if (!patientName.isNullOrBlank()) "Hola, $patientName" else "Inicio",
+            title = if (selectedPatient != null && selectedPatient.nombre.isNotBlank()) "Hola, ${selectedPatient.nombre}" else "Inicio",
             subtitle = Formats.dayHeader(Formats.today()),
         )
-        // Only show patient selector in elder view if there are multiple patients registered
-        if (patientsList.size > 1 || patients is UiState.Error) {
-            PatientDirectory(patients, onRetryPatients) {
-                PatientSelector(it, selectedPatientId, onSelectPatient, "Cambiar persona")
-            }
-        }
         if (demoMode) {
             InfoBanner("Datos locales de ejemplo", Icons.Outlined.Science)
         }
-        when (val current = state) {
-            UiState.Loading -> LoadingState()
-            UiState.Empty -> {
-                EmptyState(
-                    title = "Empieza por un paciente",
-                    message = "Registra tus datos para ver tus medicamentos y recordatorios.",
-                    actionLabel = "Ir a Pacientes",
-                    onAction = onPatients,
-                )
-            }
-            is UiState.Error -> ErrorState(current.error, onRetryDashboard)
-            is UiState.Success -> {
-                val data = current.data
-                val next = data.proximaDosis
-                val duePendingDose = data.dosisDelDia.firstOrNull {
-                    it.estado == DoseStatus.PENDING && !it.fechaHoraProgramada.isAfter(now)
-                }
-                val latestConfirmedToday = data.dosisDelDia
-                    .filter { it.estado in setOf(DoseStatus.TAKEN, DoseStatus.LATE) }
-                    .maxByOrNull { it.fechaHoraReal ?: it.fechaHoraProgramada }
-
-                // 1. Protagonist Card: Próximo recordatorio + Botón grande "Ya tomé mi dosis"
-                SectionTitle("Próximo recordatorio")
-                DsCard(
-                    glow = true,
-                    borderColor = DispensaludColors.Primary,
-                    contentPadding = PaddingValues(22.dp),
-                ) {
-                    if (latestConfirmedToday != null) {
-                        val confirmedMed = treatmentMap[latestConfirmedToday.treatmentId]?.medicamento ?: "Medicamento"
-                        val confirmedTime = Formats.time(latestConfirmedToday.fechaHoraReal ?: latestConfirmedToday.fechaHoraProgramada)
-                        val confirmedLabel = if (latestConfirmedToday.estado == DoseStatus.LATE) "Toma tardía confirmada" else "Toma confirmada"
-                        StatusBadge(
-                            text = "$confirmedLabel hoy · $confirmedMed ($confirmedTime)",
-                            color = DispensaludColors.Success,
-                            icon = Icons.Outlined.CheckCircle,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    if (next == null && duePendingDose == null) {
-                        Text(
-                            "No hay próximos recordatorios programados",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Consulta o actualiza tus medicamentos y horarios en Mis medicamentos.",
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
-                            color = DispensaludColors.TextSecondary,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        SecondaryButton(
-                            text = "Ver mis medicamentos",
-                            onClick = { onTreatments(data.patient.id) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                            icon = Icons.Outlined.MedicalServices,
-                        )
-                    } else {
-                        val featuredDose = duePendingDose ?: requireNotNull(next)
-                        val featuredTreatment = treatmentMap[featuredDose.treatmentId]
-                        Text(
-                            text = featuredTreatment?.medicamento ?: "Medicamento programado",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 34.sp),
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Hora: ${Formats.time(featuredDose.fechaHoraProgramada)}",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 32.sp),
-                            color = DispensaludColors.Primary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (featuredTreatment != null) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Dosis: ${featuredTreatment.dosis}",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
-                            )
-                            Text(
-                                text = if (featuredTreatment.compartimento in 1..4) {
-                                    "Casilla ${featuredTreatment.compartimento} de 4"
-                                } else {
-                                    "Compartimento anterior ${featuredTreatment.compartimento} (reasignar a 1-4)"
-                                },
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
-                                color = if (featuredTreatment.compartimento in 1..4) DispensaludColors.Primary else DispensaludColors.Warning,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        if (duePendingDose != null && doseActions != null) {
-                            Text(
-                                "Retirar la pastilla del pastillero solo estima el stock. Pulsa el botón para confirmar tu toma:",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
-                                color = DispensaludColors.TextSecondary,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            PrimaryButton(
-                                text = "Ya tomé mi dosis",
-                                onClick = { recordingDose = duePendingDose to false },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                                icon = Icons.Outlined.CheckCircle,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            SecondaryButton(
-                                text = "Registrar omisión",
-                                onClick = { recordingDose = duePendingDose to true },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                                icon = Icons.Outlined.HighlightOff,
-                            )
-                        } else if (doseActions != null) {
-                            PrimaryButton(
-                                text = "Ya tomé mi dosis",
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-                                icon = Icons.Outlined.Schedule,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Se habilitará al llegar el horario programado (${Formats.time(featuredDose.fechaHoraProgramada)}).",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp),
-                                color = DispensaludColors.TextSecondary,
-                            )
-                        }
-                    }
-                }
-
-                // 2. Maximum 3 Large Action Tiles: Mis medicamentos, Mi pastillero, Mis avisos
-                val unreadCount = data.alertasRecientes.count { !it.leida }
-                ElderQuickAccessSection(
-                    unreadAlerts = unreadCount,
-                    onMedicamentos = { onTreatments(data.patient.id) },
-                    onPastillero = { onDevice?.invoke() },
-                    onAvisos = onAlerts,
-                )
-
-                if (treatmentsState is UiState.Error) {
-                    ErrorState(treatmentsState.error, onRetryTreatments)
-                }
-
-                // 3. Secondary / Advanced Tools (closed initially)
-                DsCard(contentPadding = PaddingValues(18.dp)) {
+        when (elderScope) {
+            ElderPatientScope.Loading -> LoadingState()
+            is ElderPatientScope.Error -> ErrorState(elderScope.error, onRetryPatients)
+            ElderPatientScope.NoPatients -> {
+                DsCard(contentPadding = PaddingValues(22.dp)) {
                     Text(
-                        "Opciones avanzadas",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                        "Aún no hay una ficha registrada",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
+                        fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "Historial de tomas, registro manual del día, pacientes y resumen informativo.",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                        "Pide ayuda a un familiar para crear tu ficha y elegirla en Pacientes → Mostrar en Usuario.",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 27.sp),
                         color = DispensaludColors.TextSecondary,
                     )
-                    Spacer(Modifier.height(12.dp))
-                    SecondaryButton(
-                        text = if (showAdvanced) "Ocultar opciones avanzadas" else "Mostrar opciones avanzadas",
-                        onClick = onToggleAdvanced,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                        icon = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                }
+            }
+            ElderPatientScope.Unselected -> {
+                DsCard(contentPadding = PaddingValues(22.dp)) {
+                    Text(
+                        "Falta elegir tu ficha",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
+                        fontWeight = FontWeight.Bold,
                     )
-                    if (showAdvanced) {
-                        Spacer(Modifier.height(16.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (onHistory != null) {
-                                SecondaryButton(
-                                    text = "Ver historial de tomas",
-                                    onClick = onHistory,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                                    icon = Icons.Outlined.History,
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Pide ayuda a un familiar para entrar al perfil Cuidador, abrir Pacientes y pulsar «Mostrar en Usuario» en tu ficha.",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 27.sp),
+                        color = DispensaludColors.TextSecondary,
+                    )
+                }
+            }
+            is ElderPatientScope.Selected -> when (val current = state) {
+                UiState.Loading, UiState.Empty -> LoadingState()
+                is UiState.Error -> ErrorState(current.error, onRetryDashboard)
+                is UiState.Success -> {
+                    val data = current.data
+                    if (data.patient.id != elderScope.patient.id) {
+                        LoadingState()
+                    } else {
+                        val next = data.proximaDosis
+                        val duePendingDose = data.dosisDelDia.firstOrNull {
+                            it.estado == DoseStatus.PENDING && !it.fechaHoraProgramada.isAfter(now)
+                        }
+                        val latestConfirmedToday = data.dosisDelDia
+                            .filter { it.estado in setOf(DoseStatus.TAKEN, DoseStatus.LATE) }
+                            .maxByOrNull { it.fechaHoraReal ?: it.fechaHoraProgramada }
+
+                        // 1. Protagonist Card: Próximo recordatorio + Botón grande "Ya tomé mi dosis"
+                        SectionTitle("Próximo recordatorio")
+                        val featuredDose = duePendingDose ?: next
+                        val featuredTreatment = featuredDose?.let { treatmentMap[it.treatmentId] }
+                        val featuredModuleVisual = featuredTreatment?.compartimento?.let { DispenserModulePalette.forSlot(it) }
+                        DsCard(
+                            glow = true,
+                            borderColor = featuredModuleVisual?.accent ?: DispensaludColors.Primary,
+                            contentPadding = PaddingValues(22.dp),
+                        ) {
+                            if (latestConfirmedToday != null) {
+                                val confirmedMed = treatmentMap[latestConfirmedToday.treatmentId]?.medicamento ?: "Medicamento"
+                                val confirmedTime = Formats.time(latestConfirmedToday.fechaHoraReal ?: latestConfirmedToday.fechaHoraProgramada)
+                                val confirmedLabel = if (latestConfirmedToday.estado == DoseStatus.LATE) "Toma tardía confirmada" else "Toma confirmada"
+                                StatusBadge(
+                                    text = "$confirmedLabel hoy · $confirmedMed ($confirmedTime)",
+                                    color = DispensaludColors.Success,
+                                    icon = Icons.Outlined.CheckCircle,
                                 )
+                                Spacer(Modifier.height(12.dp))
                             }
-                            SecondaryButton(
-                                text = "Pacientes y personas",
-                                onClick = onPatients,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                                icon = Icons.Outlined.People,
-                            )
-                            if (onAccount != null) {
-                                SecondaryButton(
-                                    text = "Mi cuenta y perfil",
-                                    onClick = onAccount,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                                    icon = Icons.Outlined.PersonOutline,
+                            if (featuredDose == null) {
+                                Text(
+                                    "No hay próximos recordatorios programados",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 30.sp),
+                                    fontWeight = FontWeight.Bold,
                                 )
-                            }
-                            if (!demoMode && summary != null) {
-                                CareSummaryCard(data.patient.id, summaryState, summary::generate)
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "Consulta tus medicamentos y horarios en Mis medicamentos.",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                                    color = DispensaludColors.TextSecondary,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                SecondaryButton(
+                                    text = "Ver mis medicamentos",
+                                    onClick = { onTreatments(data.patient.id) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+                                    icon = Icons.Outlined.MedicalServices,
+                                )
+                            } else {
+                                Text(
+                                    text = featuredTreatment?.medicamento ?: "Medicamento programado",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 34.sp),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Hora: ${Formats.time(featuredDose.fechaHoraProgramada)}",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 32.sp),
+                                    color = DispensaludColors.Primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (featuredTreatment != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "Dosis: ${featuredTreatment.dosis}",
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                                    )
+                                    if (featuredModuleVisual != null) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(featuredModuleVisual.accent)
+                                                    .border(1.dp, DispensaludColors.TextPrimary.copy(alpha = 0.4f), CircleShape),
+                                            )
+                                            Text(
+                                                text = "Casilla ${featuredModuleVisual.slot} de 4 · ${featuredModuleVisual.colorName}",
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                                                color = featuredModuleVisual.accent,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Compartimento anterior ${featuredTreatment.compartimento} (reasignar a 1-4)",
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                                            color = DispensaludColors.Warning,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                if (duePendingDose != null && doseActions != null) {
+                                    Text(
+                                        "Retirar la pastilla del pastillero solo estima el stock. Pulsa el botón para confirmar tu toma:",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
+                                        color = DispensaludColors.TextSecondary,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    PrimaryButton(
+                                        text = "Ya tomé mi dosis",
+                                        onClick = { recordingDose = duePendingDose to false },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                                        icon = Icons.Outlined.CheckCircle,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    SecondaryButton(
+                                        text = "Registrar omisión",
+                                        onClick = { recordingDose = duePendingDose to true },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                        icon = Icons.Outlined.HighlightOff,
+                                    )
+                                } else if (doseActions != null) {
+                                    PrimaryButton(
+                                        text = "Ya tomé mi dosis",
+                                        onClick = {},
+                                        enabled = false,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                                        icon = Icons.Outlined.Schedule,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Se habilitará al llegar el horario programado (${Formats.time(featuredDose.fechaHoraProgramada)}).",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 17.sp),
+                                        color = DispensaludColors.TextSecondary,
+                                    )
+                                }
                             }
                         }
-                    }
-                }
 
-                if (showAdvanced && data.dosisDelDia.isNotEmpty()) {
-                    SectionTitle("Tomas de hoy")
-                    data.dosisDelDia.forEach { dose ->
-                        key("elder-dose-${dose.id}") {
-                            DoseCard(dose, treatmentMap[dose.treatmentId], actions = doseActions)
+                        // 2. Three Large Action Tiles: Mis medicamentos, Mi pastillero, Mis avisos
+                        val unreadCount = data.alertasRecientes.count { !it.leida }
+                        ElderQuickAccessSection(
+                            unreadAlerts = unreadCount,
+                            onMedicamentos = { onTreatments(data.patient.id) },
+                            onPastillero = { onDevice?.invoke() },
+                            onAvisos = onAlerts,
+                        )
+
+                        if (treatmentsState is UiState.Error) {
+                            ErrorState(treatmentsState.error, onRetryTreatments)
                         }
                     }
                 }

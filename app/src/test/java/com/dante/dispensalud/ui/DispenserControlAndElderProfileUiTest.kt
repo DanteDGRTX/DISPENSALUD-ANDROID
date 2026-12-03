@@ -58,6 +58,7 @@ import com.dante.dispensalud.viewmodel.DoseActionsViewModel
 import com.dante.dispensalud.viewmodel.FakeAlerts
 import com.dante.dispensalud.viewmodel.FakeDevices
 import com.dante.dispensalud.viewmodel.FakeDoses
+import com.dante.dispensalud.viewmodel.FakeElderPatientRepository
 import com.dante.dispensalud.viewmodel.FakePatients
 import com.dante.dispensalud.viewmodel.FakeTreatments
 import com.dante.dispensalud.viewmodel.Fixtures
@@ -199,7 +200,7 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Apagar luz casilla 1").performScrollTo().assertIsNotEnabled()
     }
 
-    @Test fun `perfil Usuario para adultos mayores destaca proximo recordatorio tres accesos grandes agrupa opciones avanzadas y soporta fontScale 1_0 1_55 y 2_0`() {
+    @Test fun `perfil Usuario para adultos mayores destaca proximo recordatorio tres accesos grandes sin opciones avanzadas y soporta fontScale 1_0 1_55 y 2_0`() {
         val clock = Clock.fixed(Fixtures.at(7, 30), Fixtures.zone)
         val patientsRepo = FakePatients()
         val treatmentsRepo = FakeTreatments().apply {
@@ -215,7 +216,7 @@ class DispenserControlAndElderProfileUiTest {
         val devicesRepo = FakeDevices()
 
         val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
-        val patientsVm = PatientsViewModel(patientsRepo)
+        val patientsVm = PatientsViewModel(patientsRepo, FakeElderPatientRepository(Fixtures.patient.id))
         val treatmentsVm = TreatmentViewModel(treatmentsRepo)
         var openedMedicamentos = 0
         var openedDevice = 0
@@ -245,7 +246,7 @@ class DispenserControlAndElderProfileUiTest {
             }
         }
 
-        // Comprueba en fontScale 1.0, 1.55 y 2.0 que el recordatorio y los 3 accesos grandes son visibles, sin overflow visual, y accionables:
+        // Comprueba en fontScale 1.0, 1.55 y 2.0 que el recordatorio y los 3 accesos grandes son visibles, sin overflow visual, y sin Opciones avanzadas ni selector:
         for (currentScale in listOf(1.0f, 1.55f, 2.0f)) {
             ui.runOnIdle { scale = currentScale }
             ui.waitForIdle()
@@ -257,9 +258,13 @@ class DispenserControlAndElderProfileUiTest {
                 .assertNoTextOverflowAndWithinRoot("Mi pastillero @$currentScale")
             ui.onNodeWithText("Mis avisos").performScrollTo().assertIsDisplayed()
                 .assertNoTextOverflowAndWithinRoot("Mis avisos @$currentScale")
-            // Sin estadísticas técnicas ni barra de progreso en la vista inicial:
+            // Sin estadísticas técnicas, sin Opciones avanzadas ni gestión de personas en Usuario:
             ui.onNodeWithText("Progreso registrado hoy").assertDoesNotExist()
+            ui.onNodeWithText("Opciones avanzadas").assertDoesNotExist()
+            ui.onNodeWithText("Mostrar opciones avanzadas").assertDoesNotExist()
             ui.onNodeWithText("Ver historial de tomas").assertDoesNotExist()
+            ui.onNodeWithText("Pacientes y personas").assertDoesNotExist()
+            ui.onNodeWithText("Cambiar persona").assertDoesNotExist()
         }
 
         ui.onNodeWithText("Mis medicamentos").performScrollTo().performClick()
@@ -268,14 +273,8 @@ class DispenserControlAndElderProfileUiTest {
         assertEquals(1, openedMedicamentos)
         assertEquals(1, openedDevice)
         assertEquals(1, openedAvisos)
-
-        // Las rutas secundarias (Historial, Pacientes) siguen accesibles al abrir Opciones avanzadas:
-        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
-        ui.waitForIdle()
-        ui.onNodeWithText("Ver historial de tomas").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithText("Pacientes y personas").performScrollTo().assertIsDisplayed().performClick()
-        assertEquals(1, openedHistory)
-        assertEquals(1, openedPatients)
+        assertEquals(0, openedHistory)
+        assertEquals(0, openedPatients)
 
         // Cuando no hay próxima dosis ni dosis pendiente, muestra mensaje descriptivo neutro (sin afirmar cumplimiento clínico):
         ui.runOnIdle {
@@ -352,7 +351,7 @@ class DispenserControlAndElderProfileUiTest {
             )
         }
         val alertsVm = AlertsViewModel(fakeAlerts)
-        val patientsVm = PatientsViewModel(FakePatients())
+        val patientsVm = PatientsViewModel(FakePatients(), FakeElderPatientRepository(Fixtures.patient.id))
 
         ui.setContent {
             CompositionLocalProvider(
@@ -388,7 +387,7 @@ class DispenserControlAndElderProfileUiTest {
         ui.onNodeWithText("Todos los tipos").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun `mi pastillero en perfil Usuario oculta formularios tecnicos sin equipo y separa luces y configuracion con equipo`() {
+    @Test fun `mi pastillero en perfil Usuario elimina formularios tecnicos y configuracion avanzada manteniendo controles esenciales y 4 colores`() {
         val deviceId = "a".repeat(24)
         val auth = LocalTestAuth().apply { verify("elder-device-uid") }
         var hasDevice = false
@@ -417,19 +416,16 @@ class DispenserControlAndElderProfileUiTest {
         }
         ui.waitForIdle()
 
-        // 1. Sin equipo vinculado: mensaje corto y botón Configurar pastillero; sin campos técnicos ni 4 casillas falsas:
+        // 1. Sin equipo vinculado: mensaje simple para pedir ayuda al familiar; sin formulario de vinculación ni opciones avanzadas:
         ui.onNodeWithText("Tu pastillero aún no está vinculado").assertIsDisplayed()
-        ui.onNodeWithText("Configurar pastillero").assertIsDisplayed()
+        ui.onNodeWithText("Actualizar estado").assertIsDisplayed()
+        ui.onNodeWithText("Configurar pastillero").assertDoesNotExist()
         ui.onNodeWithText("Nombre de nuevo equipo").assertDoesNotExist()
+        ui.onNodeWithText("Mostrar opciones avanzadas").assertDoesNotExist()
         ui.onNodeWithText("Casilla 1").assertDoesNotExist()
         ui.onNodeWithText("Perfil Usuario · Vista simplificada", substring = true).assertDoesNotExist()
 
-        // Al pulsar Configurar pastillero se abre el formulario de vinculación:
-        ui.onNodeWithText("Configurar pastillero").performClick()
-        ui.waitForIdle()
-        ui.onNodeWithText("Nombre de nuevo equipo").performScrollTo().assertIsDisplayed()
-
-        // 2. Con equipo seleccionado: muestra resumen y las 4 tarjetas Casilla 1..4; luces y opciones avanzadas cerradas de entrada:
+        // 2. Con equipo seleccionado: muestra resumen, controlador 3D y las 4 tarjetas Casilla 1..4 con colores coherentes, sin pruebas ni configuración técnica:
         hasDevice = true
         ui.runOnIdle { vm.select(deviceId) }
         ui.waitForIdle()
@@ -437,19 +433,15 @@ class DispenserControlAndElderProfileUiTest {
         for (slot in 1..4) {
             ui.onNodeWithText("Casilla $slot").performScrollTo().assertIsDisplayed()
         }
-        ui.onNodeWithText("Encender luz casilla 1").assertDoesNotExist()
+        for (colorLabel in listOf("Color Azul", "Color Verde", "Color Rojo", "Color Amarillo")) {
+            ui.onAllNodesWithText(colorLabel).onFirst().performScrollTo().assertIsDisplayed()
+        }
+        ui.onNodeWithText("Abrir luces y pruebas").assertDoesNotExist()
+        ui.onNodeWithText("Mostrar opciones avanzadas").assertDoesNotExist()
+        ui.onNodeWithText("Configuración y opciones avanzadas").assertDoesNotExist()
         ui.onNodeWithText("Guardar casillas y reposición").assertDoesNotExist()
-
-        // Al abrir Luces y pruebas aparecen los 4 controles individuales y modo de prueba:
-        ui.onNodeWithText("Abrir luces y pruebas").performScrollTo().performClick()
-        ui.waitForIdle()
-        ui.onNodeWithText("Encender luz casilla 1").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Probar las 4 luces").performScrollTo().assertIsDisplayed()
-
-        // Al abrir Mostrar opciones avanzadas aparece la configuración de stock y familia:
-        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
-        ui.waitForIdle()
-        ui.onNodeWithText("Guardar casillas y reposición").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Probar las 4 luces").assertDoesNotExist()
+        ui.onNodeWithText("Vincular equipo").assertDoesNotExist()
     }
 
     @Test fun `tratamiento historico con compartimento fuera de 1 a 4 se conserva sin truncar y pide reasignacion explicita`() {
@@ -665,21 +657,23 @@ class DispenserControlAndElderProfileUiTest {
             },
         )
 
+        var currentProfile by mutableStateOf(PresentationProfile.USUARIO)
         ui.setContent {
             DispensaludTheme {
-                DeviceScreen(model = vm, presentationProfile = PresentationProfile.USUARIO)
+                DeviceScreen(model = vm, presentationProfile = currentProfile)
             }
         }
         ui.runOnIdle { vm.select(deviceId) }
         ui.waitForIdle()
 
-        // 1. El controlador visual circular de 4 módulos se muestra con sus 4 botones táctiles e inventario estimado:
+        // 1. En Usuario: el controlador visual circular de 4 módulos se muestra con sus 4 botones táctiles e inventario estimado (sin opciones avanzadas):
         ui.onNodeWithText("Controlador visual del pastillero (4 módulos)").performScrollTo().assertIsDisplayed()
         ui.onAllNodesWithText("Quedan 2 estimadas").onFirst().performScrollTo().assertIsDisplayed()
         ui.onAllNodesWithText("Quedan 8 estimadas").onFirst().performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Stock bajo (aviso en 3) · Pide reposición a tu familiar").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Pocas unidades · Pedir reposición a tu familiar").performScrollTo().assertIsDisplayed()
         ui.onAllNodesWithText("Pendiente de actualizar firmware (2.1.0-hand-stock)", substring = true).onFirst().performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Guardar casillas y reposición").assertDoesNotExist()
 
         // 2. Pulsar el botón táctil del módulo 1 envía orden real SET_LED (slot=1, on=true) y no marca el LED como encendido hasta reported.leds:
         ui.onNodeWithText("Botón casilla 1: Encender LED").performScrollTo().performClick()
@@ -687,12 +681,10 @@ class DispenserControlAndElderProfileUiTest {
         assertEquals(listOf(1 to true), sentLedActions)
         ui.onNodeWithText("Orden registrada (pendiente): esperando confirmación del equipo.").performScrollTo().assertIsDisplayed()
 
-        // 3. El familiar puede abrir las secciones secundarias y guardar inventario con HAND_ACCESS mediante PUT /{id}/:
-        ui.onNodeWithText("Abrir luces y pruebas").performScrollTo().performClick()
+        // 3. En Cuidador: conserva eventos de hardware y puede guardar inventario con HAND_ACCESS mediante PUT /{id}/:
+        ui.runOnIdle { currentProfile = PresentationProfile.CUIDADOR }
         ui.waitForIdle()
         ui.onNodeWithText("Retiro estimado por entrada de mano: -1 unidad estimada (no confirma toma).").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Mostrar opciones avanzadas").performScrollTo().performClick()
-        ui.waitForIdle()
         ui.onNodeWithText("Guardar casillas y reposición").performScrollTo().performClick()
         ui.waitForIdle()
         val sentPut = requireNotNull(capturedPutBody)
@@ -713,7 +705,7 @@ class DispenserControlAndElderProfileUiTest {
         val devicesRepo = FakeDevices()
 
         val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
-        val patientsVm = PatientsViewModel(patientsRepo)
+        val patientsVm = PatientsViewModel(patientsRepo, FakeElderPatientRepository(Fixtures.patient.id))
         val treatmentsVm = TreatmentViewModel(treatmentsRepo)
         val doseActionsVm = DoseActionsViewModel(dosesRepo)
 
@@ -1192,7 +1184,7 @@ class DispenserControlAndElderProfileUiTest {
         val devicesRepo = FakeDevices()
 
         val dashboardVm = DashboardViewModel(patientsRepo, dosesRepo, devicesRepo, alertsRepo, treatmentsRepo, clock, Fixtures.zone)
-        val patientsVm = PatientsViewModel(patientsRepo)
+        val patientsVm = PatientsViewModel(patientsRepo, FakeElderPatientRepository(Fixtures.patient.id))
         val treatmentsVm = TreatmentViewModel(treatmentsRepo)
         val doseActionsVm = DoseActionsViewModel(dosesRepo)
 

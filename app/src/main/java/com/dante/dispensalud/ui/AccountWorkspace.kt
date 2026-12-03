@@ -15,6 +15,7 @@ import com.dante.dispensalud.domain.auth.AuthUser
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.viewmodel.AccountWorkspaceState
+import com.dante.dispensalud.viewmodel.DeviceViewModel
 
 @Composable
 internal fun AccountWorkspace(
@@ -25,6 +26,7 @@ internal fun AccountWorkspace(
     onSignOut: () -> Unit,
     accountContent: @Composable () -> Unit,
     syncContent: @Composable () -> Unit = {},
+    deviceViewModel: DeviceViewModel? = null,
 ) {
     val ready = state as? AccountWorkspaceState.Ready
     if (ready != null && ready.session.uid == user.uid && ready.session.isActive) {
@@ -32,8 +34,15 @@ internal fun AccountWorkspace(
         key(ready.session.instanceId) {
             // The session ViewModel owns this store across Activity recreation and clears it on logout.
             CompositionLocalProvider(LocalViewModelStoreOwner provides ready) {
-                PatientWorkspace(demoMode = false, onExit = onSignOut, factory = ready.factory,
-                    exitEnabled = !signingOut, accountContent = accountContent, syncContent = syncContent)
+                PatientWorkspace(
+                    demoMode = false,
+                    onExit = onSignOut,
+                    factory = ready.factory,
+                    exitEnabled = !signingOut,
+                    accountContent = accountContent,
+                    syncContent = syncContent,
+                    deviceViewModel = deviceViewModel,
+                )
             }
         }
     } else {

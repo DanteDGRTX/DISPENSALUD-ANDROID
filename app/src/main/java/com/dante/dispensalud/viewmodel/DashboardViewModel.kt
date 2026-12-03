@@ -22,28 +22,52 @@ class DashboardViewModel @Inject constructor(
     private val clock: Clock,
     private val zone: ZoneId,
 ) : EditingViewModel() {
-    private val selectedPatient = MutableStateFlow<String?>(null)
+    private sealed interface SelectionMode {
+        data class Caregiver(val patientId: String? = null) : SelectionMode
+        data class ElderExplicit(val patientId: String?) : SelectionMode
+    }
 
-    val uiState: StateFlow<UiState<DashboardData>> = combine(selectedPatient, revision) { id, _ -> id }
-        .flatMapLatest { selected ->
-            flow {
-                selected?.let(DataConventions::validateId)
-                // Room also invalidates joined sync metadata when a dose changes.
-                // An unchanged patient list must not rebuild the entire dashboard.
-                emitAll(patients.observeAll().distinctUntilChanged())
-            }.flatMapLatest { result ->
-                when (result) {
-                    is AppResult.Failure -> flowOf<UiState<DashboardData>>(UiState.Error(result.error))
-                    is AppResult.Success -> {
-                        val patient = if (selected == null) result.data.firstOrNull() else result.data.find { it.id == selected }
-                        when {
-                            selected != null && patient == null -> flowOf(UiState.Error(AppError(ErrorCode.NOT_FOUND, "Paciente no encontrado")))
-                            patient == null -> flowOf(UiState.Empty)
-                            else -> observeDashboard(patient).uiStates { false }
+    private val selection = MutableStateFlow<SelectionMode>(SelectionMode.Caregiver(null))
+
+    val uiState: StateFlow<UiState<DashboardData>> = combine(selection, revision) { mode, _ -> mode }
+        .flatMapLatest { mode ->
+            if (mode is SelectionMode.ElderExplicit && mode.patientId == null) {
+                flowOf<UiState<DashboardData>>(UiState.Empty)
+            } else {
+                flow {
+                    when (mode) {
+                        is SelectionMode.Caregiver -> mode.patientId?.let(DataConventions::validateId)
+                        is SelectionMode.ElderExplicit -> mode.patientId?.let(DataConventions::validateId)
+                    }
+                    // Room also invalidates joined sync metadata when a dose changes.
+                    // An unchanged patient list must not rebuild the entire dashboard.
+                    emitAll(patients.observeAll().distinctUntilChanged())
+                }.flatMapLatest { result ->
+                    when (result) {
+                        is AppResult.Failure -> flowOf<UiState<DashboardData>>(UiState.Error(result.error))
+                        is AppResult.Success -> when (mode) {
+                            is SelectionMode.ElderExplicit -> {
+                                val patient = result.data.find { it.id == mode.patientId }
+                                if (patient == null) flowOf(UiState.Empty)
+                                else observeDashboard(patient).uiStates { false }
+                            }
+                            is SelectionMode.Caregiver -> {
+                                val selected = mode.patientId
+                                val patient = if (selected != null) {
+                                    result.data.find { it.id == selected }
+                                } else {
+                                    result.data.firstOrNull()
+                                }
+                                when {
+                                    selected != null && patient == null -> flowOf(UiState.Error(AppError(ErrorCode.NOT_FOUND, "Paciente no encontrado")))
+                                    patient == null -> flowOf(UiState.Empty)
+                                    else -> observeDashboard(patient).uiStates { false }
+                                }
+                            }
                         }
                     }
-                }
-            }.onStart { emit(UiState.Loading) }.handleUiErrors()
+                }.onStart { emit(UiState.Loading) }.handleUiErrors()
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
     private fun observeDashboard(patient: Patient): Flow<AppResult<DashboardData>> = combine(
@@ -75,7 +99,9 @@ class DashboardViewModel @Inject constructor(
         ))
     }
 
-    fun selectPatient(patientId: String?) { selectedPatient.value = patientId }
+    fun selectPatient(patientId: String?) { selection.value = SelectionMode.Caregiver(patientId) }
+
+    fun selectExplicitPatient(patientId: String?) { selection.value = SelectionMode.ElderExplicit(patientId) }
 
     fun syncDevice() = perform {
         val current = uiState.value
