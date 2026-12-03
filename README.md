@@ -123,11 +123,11 @@ Integrantes y responsabilidades indicados por el equipo:
 
 | Integrante | GitHub | Responsabilidad |
 |---|---|---|
-| Ronal Dante Gonzales Quispe | [DanteDGRTX](https://github.com/DanteDGRTX) | Líder de equipo |
+| Ronal Dante Gonzales Quispe | [DanteDGRTX](https://github.com/DanteDGRTX) | Jefe de proyecto y Desarrollador Full-Stack |
 | Elizabeth Marcia Leonor Fernandez Espirilla | [marci0709](https://github.com/marci0709) | Diseño Front-End móvil |
 | Leonel Josue Arenas Arias | [leonel10164](https://github.com/leonel10164) | Desarrollo Back-End móvil |
 | Luis Gustavo Concepcion Quispe Salcedo | [luisgustavosalcedo53-sys](https://github.com/luisgustavosalcedo53-sys) | Desarrollo Back-End móvil y circuito electrónico |
-| Paola Andrea Alejo Mendoza | [paolaalejo-gif](https://github.com/paolaalejo-gif) | Desarrollo |
+| Paola Andrea Alejo Mendoza | [paolaalejo-gif](https://github.com/paolaalejo-gif) | Desarrollo Front-End móvil |
 
 La relación describe al equipo; no atribuye commits, revisiones o pruebas
 individuales que no estén documentadas en el historial real.
