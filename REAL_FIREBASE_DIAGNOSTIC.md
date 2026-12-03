@@ -158,8 +158,7 @@ Incidencias diferenciadas:
   alteró el motor para maquillar el resultado.
 - CONNECTION durante el corte de red fue el fallo esperado; se recuperó con
   cola vacía y revisión única al restablecer internet.
-- Los avisos estáticos continúan sin enlazar el estado y requieren integración
-  de UI. La generación automática de dosis sigue siendo una etapa pendiente.
+
 
 Los informes y capturas, con datos de la cuenta, quedan **solo en el build local**,
 excluidos de Git: `build/real-sync-validation/`.
