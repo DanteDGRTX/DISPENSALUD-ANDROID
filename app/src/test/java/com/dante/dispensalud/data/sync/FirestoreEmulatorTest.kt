@@ -45,17 +45,19 @@ class FirestoreEmulatorTest {
         val uid="jvm-${UUID.randomUUID()}"
         val client=OkHttpClient.Builder().retryOnConnectionFailure(false).build()
         val clock=MutableClock(Fixtures.at(11,30))
-        fun remote(pathUid:String,tokenUid:String=pathUid)=FirestoreRestTransport(pathUid,project,object:SyncTokens {
-            override fun checkActive()=Unit
-            override suspend fun token(forceRefresh:Boolean):String {
-                val now=System.currentTimeMillis()/1000
-                fun part(json:JSONObject)=Base64.getUrlEncoder().withoutPadding().encodeToString(json.toString().toByteArray(Charsets.UTF_8))
-                val claims=JSONObject().put("sub",tokenUid).put("user_id",tokenUid).put("aud",project)
-                    .put("iss","https://securetoken.google.com/$project").put("iat",now).put("auth_time",now).put("exp",now+3600)
-                    .put("email_verified",true).put("firebase",JSONObject().put("sign_in_provider","custom"))
-                return part(JSONObject().put("alg","none").put("typ","JWT"))+"."+part(claims)+"."
+        fun tokensFor(tokenUid: String) = object : SyncTokens {
+            override fun checkActive() = Unit
+            override suspend fun token(forceRefresh: Boolean): String {
+                val now = System.currentTimeMillis() / 1000
+                fun part(json: JSONObject) = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toString().toByteArray(Charsets.UTF_8))
+                val claims = JSONObject().put("sub", tokenUid).put("user_id", tokenUid).put("aud", project)
+                    .put("iss", "https://securetoken.google.com/$project").put("iat", now).put("auth_time", now).put("exp", now + 3600)
+                    .put("email_verified", true).put("firebase", JSONObject().put("sign_in_provider", "custom"))
+                return part(JSONObject().put("alg", "none").put("typ", "JWT")) + "." + part(claims) + "."
             }
-        },client,endpoint)
+        }
+        fun remote(pathUid:String,tokenUid:String=pathUid)=FirestoreRestTransport(pathUid,project,tokensFor(tokenUid),client,endpoint)
+        fun elderRemote(pathUid:String,tokenUid:String=pathUid)=FirestoreElderPatientRemote(pathUid,project,tokensFor(tokenUid),client,endpoint)
         val controllers=databases.map { database ->
             AccountSyncController(uid,SyncJournal(database,uid,clock=clock,policy=DoseGenerationPolicy()),remote(uid),{ true },MutableStateFlow(false),null,clock)
         }
@@ -116,10 +118,42 @@ class FirestoreEmulatorTest {
             controllers[1].resolve(SyncCollection.PATIENTS,Fixtures.patient.id,ConflictResolution.KEEP_LOCAL)
             controllers[1].synchronizeOnce(); controllers[0].synchronizeOnce()
             assertEquals("Equipo dos",a.patientDao().find(Fixtures.patient.id)?.nombre)
+            // Contrato real de reglas para users/{uid}/settings/elderPatient entre dos cuentas:
+            val otherUid = "other-$uid"
+            val foreignPatient = Fixtures.patient.copy(id = "foreign-patient-1", nombre = "Paciente Ajeno")
+            remote(otherUid).put(
+                SyncRecord(
+                    collection = SyncCollection.PATIENTS.path,
+                    id = foreignPatient.id,
+                    payload = SyncCodec.patient(foreignPatient),
+                    deleted = false,
+                    mutationId = UUID.randomUUID().toString(),
+                    baseVersion = 0L,
+                    updateTime = null,
+                    dirty = true,
+                ),
+            )
+            assertNull(elderRemote(uid).get())
+            assertEquals(Fixtures.patient.id, elderRemote(uid).set(Fixtures.patient.id).patientId)
+            assertEquals(Fixtures.patient.id, elderRemote(uid).get()?.patientId)
+            assertNull(elderRemote(uid).set(null).patientId)
+            assertNull(elderRemote(uid).get()?.patientId)
+            // No se puede asignar una ficha de otra cuenta ni leer/escribir la configuración de otro UID:
+            val foreignAssignDenied = runCatching { elderRemote(uid).set(foreignPatient.id) }.exceptionOrNull()
+            assertEquals(SyncError.PERMISSION, (foreignAssignDenied as SyncProblem).reason)
+            val crossReadDenied = runCatching { elderRemote(uid, otherUid).get() }.exceptionOrNull()
+            assertEquals(SyncError.PERMISSION, (crossReadDenied as SyncProblem).reason)
+            val crossWriteDenied = runCatching { elderRemote(uid, otherUid).set(null) }.exceptionOrNull()
+            assertEquals(SyncError.PERMISSION, (crossWriteDenied as SyncProblem).reason)
+
             controllers[0].delete(SyncCollection.PATIENTS,Fixtures.patient.id); controllers[0].synchronizeOnce(); controllers[1].synchronizeOnce()
             assertEquals(SyncStatus.SYNCED,controllers[1].state.value.status)
             assertTrue(b.patientDao().observeAll().first().isEmpty()); assertTrue(b.doseDao().observeAll(null,null,null,null).first().isEmpty())
             assertTrue(remote(uid).list(SyncCollection.PATIENTS).single().deleted)
+            // Tras baja lógica, las reglas rechazan asignar la ficha eliminada, pero permiten limpiar a null:
+            val deletedAssignDenied = runCatching { elderRemote(uid).set(Fixtures.patient.id) }.exceptionOrNull()
+            assertEquals(SyncError.PERMISSION, (deletedAssignDenied as SyncProblem).reason)
+            assertNull(elderRemote(uid).set(null).patientId)
         } finally {
             controllers.forEach { it.stop() }; controllers.forEach { it.awaitStopped() }; databases.forEach { it.close() }
             client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()

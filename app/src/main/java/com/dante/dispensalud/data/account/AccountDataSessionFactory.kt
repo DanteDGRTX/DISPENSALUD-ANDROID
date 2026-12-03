@@ -2,6 +2,8 @@ package com.dante.dispensalud.data.account
 
 import android.content.Context
 import androidx.room.Room
+import com.dante.dispensalud.data.auth.ElderPatientLocalStore
+import com.dante.dispensalud.data.auth.LocalElderPatientStore
 import com.dante.dispensalud.data.local.AppDatabase
 import com.dante.dispensalud.data.remote.RemoteDataSource
 import com.dante.dispensalud.data.repository.*
@@ -24,14 +26,35 @@ class AccountDataSessionFactory @Inject constructor(
     private val syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
     private val clock: Clock,
     private val dosePolicy: DoseGenerationPolicy?,
+    private val prescriptionAssistant: com.dante.dispensalud.domain.repository.PrescriptionAssistantRepository,
+    private val careSummary: com.dante.dispensalud.domain.model.CareSummaryRepository = com.dante.dispensalud.domain.model.UnavailableCareSummaryRepository,
+    private val elderPatientStore: ElderPatientLocalStore = LocalElderPatientStore(context),
 ) {
     /** Constructor compatible para pruebas de persistencia sin transporte. Hilt usa el primario. */
+    constructor(
+        context: Context,
+        auth: AuthRepository,
+        zone: ZoneId,
+        syncFactory: com.dante.dispensalud.data.sync.AccountSyncFactory?,
+        clock: Clock,
+        dosePolicy: DoseGenerationPolicy?,
+    ) : this(
+        context,
+        auth,
+        zone,
+        syncFactory,
+        clock,
+        dosePolicy,
+        com.dante.dispensalud.domain.repository.UnavailablePrescriptionAssistantRepository,
+        com.dante.dispensalud.domain.model.UnavailableCareSummaryRepository,
+        LocalElderPatientStore(context),
+    )
     constructor(context: Context, auth: AuthRepository, zone: ZoneId) : this(context, auth, zone, null, Clock.systemUTC(), null)
     /** Llamar desde IO. Se abre y valida el esquema antes de exponer la cuenta en la UI. */
     fun open(uid: String): AccountDataSession {
         check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La cuenta no está verificada" }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, accountDatabaseName(uid))
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).build()
         try {
             db.openHelper.writableDatabase
             check((auth.session.value as? AuthSession.Verified)?.user?.uid == uid) { "La sesión cambió" }
@@ -42,7 +65,8 @@ class AccountDataSessionFactory @Inject constructor(
             return AccountDataSession(uid, db, auth.session,
                 RoomPatientRepository(db), RoomTreatmentRepository(db), RoomDoseRepository(db, zone, clock),
                 RoomDeviceRepository(db, unavailableRemote), RoomAlertRepository(db), syncFactory = syncFactory,
-                clock = clock, zone = zone, dosePolicy = dosePolicy)
+                clock = clock, zone = zone, dosePolicy = dosePolicy, prescriptionAssistant = prescriptionAssistant,
+                careSummary = careSummary, elderPatientStore = elderPatientStore)
         } catch (error: Exception) {
             db.close()
             throw error

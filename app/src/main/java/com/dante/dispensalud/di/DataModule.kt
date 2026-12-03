@@ -18,7 +18,7 @@ object DataModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "dispensalud.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).build()
     @Provides @Singleton fun dosePolicy() = com.dante.dispensalud.domain.model.DoseGenerationPolicy()
 
     @Provides fun patientDao(db: AppDatabase): PatientDao = db.patientDao()

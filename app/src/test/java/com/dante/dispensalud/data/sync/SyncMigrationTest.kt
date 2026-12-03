@@ -22,6 +22,9 @@ import org.robolectric.annotation.Config
 class SyncMigrationTest {
     @Test fun migrateV1WithoutLoss() = runBlocking { migrateWithoutLoss(1) }
     @Test fun migrateV2WithPendingAndConflict() = runBlocking { migrateWithoutLoss(2) }
+    @Test fun migrateV3DropsUniqueDoseIndexPreservingRemoteCollisionAndLocalDuplicateProtection() = runBlocking {
+        migrateWithoutLoss(3)
+    }
     private suspend fun migrateWithoutLoss(version: Int) {
         val context=ApplicationProvider.getApplicationContext<Application>()
         val name="m-${UUID.randomUUID()}.db"
@@ -41,21 +44,26 @@ class SyncMigrationTest {
                     val setup=schema.getJSONArray("setupQueries")
                     for(i in 0 until setup.length()) db.execSQL(setup.getString(i))
                 }
-                override fun onUpgrade(db:SupportSQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Solo crea la versión 1")
+                override fun onUpgrade(db:SupportSQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Solo crea la versión $version")
             }).build())
         try {
             helper.writableDatabase.apply {
                 execSQL("INSERT INTO patients VALUES ('p1','Existente',70,NULL,'Notas','Contacto')")
-                execSQL("INSERT INTO treatments VALUES ('t1','p1','Medicamento','Dosis','08:00',1,20000,NULL,0)")
-                execSQL("INSERT INTO dose_events VALUES ('d1','t1','p1',1760000000000,NULL,'PENDING')")
+                if (version >= 3) {
+                    execSQL("INSERT INTO treatments VALUES ('t1','p1','Medicamento','Dosis','08:00',1,20000,NULL,0,0)")
+                    execSQL("INSERT INTO dose_events VALUES ('d1','t1','p1',1760000000000,NULL,'PENDING','LEGACY','',NULL,NULL,NULL)")
+                } else {
+                    execSQL("INSERT INTO treatments VALUES ('t1','p1','Medicamento','Dosis','08:00',1,20000,NULL,0)")
+                    execSQL("INSERT INTO dose_events VALUES ('d1','t1','p1',1760000000000,NULL,'PENDING')")
+                }
                 execSQL("INSERT INTO seed_markers VALUES ('conservar-marca',1760000000000)")
             }
-            if(version == 2) {
+            if(version >= 2) {
                 val payload=SyncCodec.patient(com.dante.dispensalud.domain.model.Patient("p1","Existente",70,null,"Notas","Contacto"))
                 helper.writableDatabase.execSQL("INSERT INTO sync_records VALUES (?,?,?,?,?,?,?,?,?,?)",arrayOf<Any>("patients","p1",payload,0,"existing-mutation",2,"server-v2",1,payload,0))
             }
             helper.close()
-            val migrated=Room.databaseBuilder(context,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
+            val migrated=Room.databaseBuilder(context,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).build()
             try {
                 assertEquals("Existente",migrated.patientDao().find("p1")?.nombre)
                 assertFalse(requireNotNull(migrated.treatmentDao().find("t1")).activo)
@@ -69,9 +77,29 @@ class SyncMigrationTest {
                 }
                 val journal=SyncJournal(migrated,"A"); journal.bootstrap(); val first=migrated.syncDao().all()
                 journal.bootstrap(); assertEquals(first,migrated.syncDao().all()); assertEquals(3,first.size)
-                assertEquals(3,migrated.openHelper.readableDatabase.version)
+                assertEquals(4,migrated.openHelper.readableDatabase.version)
                 assertEquals("LEGACY",migrated.doseDao().find("d1")?.origin)
                 assertEquals(0L,migrated.treatmentDao().find("t1")?.scheduleRevision)
+
+                // Verifica que dos documentos remotos históricos con diferente ID y misma clave [treatmentId, fechaHoraProgramada, planKey]
+                // se aplican sin lanzar SQLiteConstraintException, mientras una inserción local duplicada sigue bloqueada:
+                val remoteDupPayload = SyncCodec.dose(
+                    com.dante.dispensalud.domain.model.DoseEvent(
+                        id = "76403db3-823e-4ce8-b142-7cbd68463f81",
+                        treatmentId = "t1",
+                        patientId = "p1",
+                        fechaHoraProgramada = java.time.Instant.ofEpochMilli(1760000000000L),
+                    ),
+                )
+                journal.accept(CloudDocument(com.dante.dispensalud.domain.sync.SyncCollection.DOSES, "76403db3-823e-4ce8-b142-7cbd68463f81", remoteDupPayload, false, 1L, "m-rem-1", "2026-11-27T00:00:00Z"))
+                journal.accept(CloudDocument(com.dante.dispensalud.domain.sync.SyncCollection.DOSES, "b42a9b4e-63e7-4cd8-8e9e-c6cb35c1841f", remoteDupPayload, false, 1L, "m-rem-2", "2026-11-27T00:00:01Z"))
+                assertNotNull(migrated.doseDao().find("76403db3-823e-4ce8-b142-7cbd68463f81"))
+                assertNotNull(migrated.doseDao().find("b42a9b4e-63e7-4cd8-8e9e-c6cb35c1841f"))
+
+                try {
+                    migrated.doseDao().insert(requireNotNull(migrated.doseDao().find("d1")).copy(id = "local-dup-blocked"))
+                    fail("Inserción local duplicada debe ser rechazada por la protección transaccional")
+                } catch (_: android.database.sqlite.SQLiteConstraintException) { }
             } finally { migrated.close() }
         } finally { helper.close(); context.deleteDatabase(name) }
     }

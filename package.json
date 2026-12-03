@@ -2,8 +2,8 @@
   "name": "dispensalud-firestore-rules",
   "private": true,
   "scripts": {
-    "test:rules": "firebase emulators:exec --project demo-dispensalud-sync --only firestore \"node --test tests/firestore/*.test.mjs\"",
-    "test:sync": "firebase emulators:exec --project demo-dispensalud-sync --only firestore \"powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_firestore.ps1\""
+    "test:rules": "node tools/test_sync.mjs --rules-only",
+    "test:sync": "node tools/test_sync.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.0",

@@ -74,7 +74,7 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
             if(remote.collection == SyncCollection.DOSES) {
                 val localDose=(SyncCodec.value(remote.collection,remote.id,old.payload) as SyncValue.DoseValue).value
                 val remoteDose=(SyncCodec.value(remote.collection,remote.id,remote.payload) as SyncValue.DoseValue).value
-                if(localDose.origin == DoseOrigin.GENERATED && localDose.estado == DoseStatus.PENDING &&
+                if(!old.deleted && localDose.origin == DoseOrigin.GENERATED && localDose.estado == DoseStatus.PENDING &&
                     (remote.deleted || (old.baseVersion == 0L && remoteDose.estado != DoseStatus.PENDING))) {
                     SyncCodec.apply(db,remote.collection,remote.id,remote.payload)
                     dao.put(SyncRecord(remote.collection.path,remote.id,remote.payload,remote.deleted,remote.mutationId,remote.version,remote.updateTime,false))
@@ -89,13 +89,25 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
                 dao.put(old.copy(deleted = true, dirty = false, baseVersion = remote.version, updateTime = remote.updateTime,
                     conflictPayload = remote.payload, conflictDeleted = true))
             } else if (old.deleted) {
-                // La cancelación de un pendiente nunca elimina un resultado ya confirmado en otro teléfono.
-                val confirmed = remote.collection == SyncCollection.DOSES &&
-                    (SyncCodec.value(remote.collection,remote.id,remote.payload) as SyncValue.DoseValue).value.estado != DoseStatus.PENDING
-                if (confirmed) {
-                    SyncCodec.apply(db,remote.collection,remote.id,remote.payload)
-                    dao.put(SyncRecord(remote.collection.path,remote.id,remote.payload,false,remote.mutationId,remote.version,remote.updateTime,false))
-                } else dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime))
+                // La cancelación de un pendiente nunca elimina un resultado ya confirmado en otro teléfono,
+                // salvo que su paciente o tratamiento ya hayan sido dados de baja (en cuyo caso se conserva
+                // el dato histórico confirmado pero sigue marcado como baja lógica sin resucitar).
+                if (remote.collection == SyncCollection.DOSES) {
+                    val remoteDose = (SyncCodec.value(remote.collection, remote.id, remote.payload) as SyncValue.DoseValue).value
+                    val parentDeleted = dao.find(SyncCollection.PATIENTS.path, remoteDose.patientId)?.deleted == true ||
+                        dao.find(SyncCollection.TREATMENTS.path, remoteDose.treatmentId)?.deleted == true
+                    if (remoteDose.estado != DoseStatus.PENDING && !parentDeleted) {
+                        SyncCodec.apply(db, remote.collection, remote.id, remote.payload)
+                        dao.put(SyncRecord(remote.collection.path, remote.id, remote.payload, false, remote.mutationId, remote.version, remote.updateTime, false))
+                    } else if (remoteDose.estado != DoseStatus.PENDING && parentDeleted) {
+                        SyncCodec.apply(db, remote.collection, remote.id, remote.payload)
+                        dao.put(old.copy(payload = remote.payload, baseVersion = remote.version, updateTime = remote.updateTime, dirty = true))
+                    } else {
+                        dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime))
+                    }
+                } else {
+                    dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime))
+                }
             } else if (remote.version > old.baseVersion) {
                 dao.put(old.copy(baseVersion = remote.version, updateTime = remote.updateTime,
                     conflictPayload = remote.payload, conflictDeleted = false))
@@ -105,6 +117,26 @@ internal class SyncJournal(val db: AppDatabase, private val uid: String, private
         if (old?.conflictPayload != null) return
         if (old != null && remote.version == old.baseVersion) return
         SyncCodec.apply(db, remote.collection, remote.id, remote.payload)
+        val body = JSONObject(remote.payload)
+        val parentAlreadyDeleted = !remote.deleted && (
+            (body.has("patientId") && dao.find(SyncCollection.PATIENTS.path, body.getString("patientId"))?.deleted == true) ||
+                (body.has("treatmentId") && dao.find(SyncCollection.TREATMENTS.path, body.getString("treatmentId"))?.deleted == true)
+            )
+        if (parentAlreadyDeleted) {
+            dao.put(
+                SyncRecord(
+                    collection = remote.collection.path,
+                    id = remote.id,
+                    payload = remote.payload,
+                    deleted = true,
+                    mutationId = UUID.randomUUID().toString(),
+                    baseVersion = remote.version,
+                    updateTime = remote.updateTime,
+                    dirty = true,
+                ),
+            )
+            return
+        }
         dao.put(SyncRecord(remote.collection.path, remote.id, remote.payload, remote.deleted, remote.mutationId,
             remote.version, remote.updateTime, false))
         if (remote.collection == SyncCollection.PROFILE && !remote.deleted) {

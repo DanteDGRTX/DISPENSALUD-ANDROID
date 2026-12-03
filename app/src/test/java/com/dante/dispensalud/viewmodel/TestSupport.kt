@@ -62,26 +62,67 @@ class Source<T>(initial: T) {
 class FakePatients : PatientRepository {
     val source = Source(listOf(Fixtures.patient))
     var created: Patient? = null
+    val deletedIds = mutableListOf<String>()
+    var deleteError: AppError? = null
+    var onDelete: (suspend (String) -> AppResult<Unit>)? = null
     override fun observeAll() = source.flow()
     override suspend fun create(patient: Patient): AppResult<Unit> { created = patient; return AppResult.Success(Unit) }
     override suspend fun update(patient: Patient) = AppResult.Success(Unit)
+    override suspend fun delete(patientId: String): AppResult<Unit> {
+        onDelete?.let { return it(patientId) }
+        deleteError?.let { return AppResult.Failure(it) }
+        deletedIds += patientId
+        val current = (source.result.value as? AppResult.Success)?.data
+        if (current != null) {
+            source.result.value = AppResult.Success(current.filterNot { it.id == patientId })
+        }
+        return AppResult.Success(Unit)
+    }
+}
+
+class FakeElderPatientRepository(initialPatientId: String? = null) : ElderPatientRepository {
+    val state = MutableStateFlow<ElderPatientSelectionState>(ElderPatientSelectionState.Ready(initialPatientId))
+    val selectedHistory = mutableListOf<String?>()
+    var selectError: AppError? = null
+    var onSelect: (suspend (String?) -> AppResult<Unit>)? = null
+    override fun observeSelection(): StateFlow<ElderPatientSelectionState> = state.asStateFlow()
+    override suspend fun selectPatient(patientId: String?): AppResult<Unit> {
+        onSelect?.let { return it(patientId) }
+        selectError?.let { return AppResult.Failure(it) }
+        selectedHistory += patientId
+        state.value = ElderPatientSelectionState.Ready(patientId)
+        return AppResult.Success(Unit)
+    }
+    override suspend fun clearIfMatching(patientId: String): AppResult<Unit> {
+        val current = (state.value as? ElderPatientSelectionState.Ready)?.patientId
+        if (current == patientId) {
+            state.value = ElderPatientSelectionState.Ready(null)
+        }
+        return AppResult.Success(Unit)
+    }
+    override suspend fun sync(): AppResult<Unit> = AppResult.Success(Unit)
 }
 
 class FakeTreatments : TreatmentRepository {
     val source = Source(listOf(Fixtures.treatment))
+    val created = mutableListOf<Treatment>()
     override fun observeAll(patientId: String?) = source.flow().map { result ->
         when (result) {
             is AppResult.Failure -> result
             is AppResult.Success -> AppResult.Success(result.data.filter { patientId == null || it.patientId == patientId })
         }
     }
-    override suspend fun create(treatment: Treatment) = AppResult.Success(Unit)
+    override suspend fun create(treatment: Treatment): AppResult<Unit> {
+        created += treatment
+        return AppResult.Success(Unit)
+    }
     override suspend fun update(treatment: Treatment) = AppResult.Success(Unit)
 }
 
 class FakeDoses : DoseRepository {
     val source = Source(Fixtures.demoDoses())
     val filters = mutableListOf<HistoryFilter>()
+    var lastUpdated: DoseEvent? = null
     override fun observeAll(filter: HistoryFilter): Flow<AppResult<List<DoseEvent>>> = flow {
         filters += filter
         emitAll(source.flow().map { result ->
@@ -97,7 +138,25 @@ class FakeDoses : DoseRepository {
         })
     }
     override suspend fun create(dose: DoseEvent) = AppResult.Success(Unit)
-    override suspend fun update(dose: DoseEvent) = AppResult.Success(Unit)
+    override suspend fun update(dose: DoseEvent): AppResult<Unit> {
+        lastUpdated = dose
+        return AppResult.Success(Unit)
+    }
+    override suspend fun recordManual(id: String, takenAt: Instant?, omitted: Boolean): AppResult<Unit> {
+        val current = (source.result.value as? AppResult.Success)?.data ?: return AppResult.Success(Unit)
+        val existing = current.find { it.id == id } ?: return AppResult.Success(Unit)
+        val newStatus = if (omitted) DoseStatus.MISSED else DoseStatus.TAKEN
+        val recordedAt = takenAt ?: existing.fechaHoraProgramada
+        val updated = existing.copy(
+            fechaHoraReal = takenAt,
+            estado = newStatus,
+            recordSource = DoseRecordSource.MANUAL,
+            recordedAt = recordedAt,
+        )
+        lastUpdated = updated
+        source.result.value = AppResult.Success(current.map { if (it.id == id) updated else it })
+        return AppResult.Success(Unit)
+    }
 }
 
 class FakeDevices : DeviceRepository {

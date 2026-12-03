@@ -1,3 +1,20 @@
+# Actualización de hardware - 24/11/2026
+
+ESP32 DevKit V1, batería de litio y cuatro casillas con retiro manual, sin motor.
+Se añadió Mi pastillero: crear/vincular, invitaciones, horarios, stock estimado,
+reposición, última conexión y actividad separada de las tomas manuales.
+Nuevas entradas limitadas a casillas 1..4. El contrato histórico 1..28 conserva
+lectura y datos existentes. No se mide porcentaje de batería.
+
+La red del equipo usa DeviceRepository/DeviceHttp; el ViewModel gestiona estado,
+y Compose presenta formularios. Se conservan Room, Firebase, fotos y la IA.
+Versión APK 1.2-four-slots, versionCode 3. Build/lint aprobados; 164 casos,
+163 aprobados y uno omitido. Sin emulador/dispositivo Android disponible para
+pruebas instrumentadas nuevas. Falta activar API oficial y probar el ESP32 real.
+
+El usuario autorizó estos cambios en esta conversación. El informe académico
+queda para después. El historial de versiones siguiente se conserva.
+
 # Primera versión integrada sin hardware · 16 noviembre 2026
 
 > Actualización al guardar `prototipo-funcional-v1`: el usuario confirmó que las

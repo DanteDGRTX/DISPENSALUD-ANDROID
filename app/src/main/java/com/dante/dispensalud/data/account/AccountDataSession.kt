@@ -1,6 +1,8 @@
 package com.dante.dispensalud.data.account
 
 import androidx.room.withTransaction
+import com.dante.dispensalud.data.auth.ElderPatientLocalStore
+import com.dante.dispensalud.data.auth.InMemoryElderPatientLocalStore
 import com.dante.dispensalud.data.local.AppDatabase
 import com.dante.dispensalud.data.repository.*
 import com.dante.dispensalud.domain.*
@@ -33,15 +35,29 @@ class AccountDataSession internal constructor(
     clock: Clock = Clock.systemUTC(),
     zone: ZoneId = DataConventions.zone,
     dosePolicy: DoseGenerationPolicy? = null,
+    prescriptionAssistant: PrescriptionAssistantRepository = UnavailablePrescriptionAssistantRepository,
+    careSummary: CareSummaryRepository = UnavailableCareSummaryRepository,
+    private val elderPatientStore: ElderPatientLocalStore = InMemoryElderPatientLocalStore(),
+    elderPatientRemote: ElderPatientRemoteSource? = null,
+    syncControllerFactory: ((SyncJournal, () -> Boolean, suspend () -> Unit, () -> Int) -> AccountSyncController)? = null,
 ) {
     val instanceId: String = UUID.randomUUID().toString()
     private val active = MutableStateFlow(true)
     private val operations = Mutex()
+    private val elderMutex = Mutex()
     private var closed = false
     private val scope = CoroutineScope(SupervisorJob() + observerDispatcher)
     private val auth = authSession
-    private val journal = SyncJournal(database, uid, syncFactory?.profiles,clock,zone,dosePolicy)
-    private val syncController = syncFactory?.create(uid, journal) { isActive }
+    private val journal = SyncJournal(database, uid, syncFactory?.profiles, clock, zone, dosePolicy)
+    private val resolvedElderRemote: ElderPatientRemoteSource? = elderPatientRemote ?: syncFactory?.createElderPatientRemote(uid) { isActive }
+    private val mutableElderSelection = MutableStateFlow<ElderPatientSelectionState>(
+        ElderPatientSelectionState.Ready(elderPatientStore.read(uid).patientId),
+    )
+    private val elderPendingCount: () -> Int = {
+        if (isActive && resolvedElderRemote != null && elderPatientStore.read(uid).dirty) 1 else 0
+    }
+    private val syncController = syncControllerFactory?.invoke(journal, { isActive }, { syncElderPatientInternal() }, elderPendingCount)
+        ?: syncFactory?.create(uid, journal, { isActive }, afterSync = { syncElderPatientInternal() }, extraPendingCount = elderPendingCount)
     val sync: AccountSync? get() = syncController
 
     init {
@@ -52,7 +68,11 @@ class AccountDataSession internal constructor(
 
     val isActive: Boolean get() = active.value && (auth.value as? AuthSession.Verified)?.user?.uid == uid
 
-    fun revoke() { active.value = false; syncController?.stop() }
+    fun revoke() {
+        active.value = false
+        mutableElderSelection.value = ElderPatientSelectionState.Loading
+        syncController?.stop()
+    }
 
     suspend fun close() {
         revoke()
@@ -61,7 +81,9 @@ class AccountDataSession internal constructor(
         withContext(NonCancellable + Dispatchers.IO) {
             syncController?.awaitStopped()
             operations.withLock {
-                if (!closed) { closed = true; database.close() }
+                elderMutex.withLock {
+                    if (!closed) { closed = true; database.close() }
+                }
             }
         }
     }
@@ -97,10 +119,149 @@ class AccountDataSession internal constructor(
         }
     }
 
+    private suspend fun deletePatientLogical(patientId: String): AppResult<Unit> = operations.withLock {
+        repositoryResult {
+            ensureActive()
+            DataConventions.validateId(patientId)
+            val exists = database.patientDao().find(patientId) != null
+            if (!exists) throw RepositoryException(AppError(ErrorCode.NOT_FOUND, "No se encontró el registro solicitado"))
+            val controller = syncController
+            if (controller != null) {
+                when (val result = controller.delete(SyncCollection.PATIENTS, patientId)) {
+                    is AppResult.Failure -> throw RepositoryException(result.error)
+                    is AppResult.Success -> Unit
+                }
+            } else {
+                database.withTransaction {
+                    ensureActive()
+                    journal.delete(SyncCollection.PATIENTS, patientId)
+                    ensureActive()
+                }
+            }
+            ensureActive()
+            Unit
+        }.also { result ->
+            if (result is AppResult.Success) {
+                elderPatient.clearIfMatching(patientId)
+            }
+        }
+    }
+
+    private suspend fun syncElderPatientInternal() {
+        val remote = resolvedElderRemote ?: return
+        elderMutex.withLock {
+            ensureActive()
+            val local = elderPatientStore.read(uid)
+            if (local.dirty) {
+                val targetId = local.patientId?.takeIf { id ->
+                    database.patientDao().find(id) != null &&
+                        database.syncDao().find(SyncCollection.PATIENTS.path, id)?.deleted != true
+                }
+                remote.set(targetId)
+                ensureActive()
+                val latestLocal = elderPatientStore.read(uid)
+                if (latestLocal.patientId == local.patientId) {
+                    elderPatientStore.write(uid, targetId, dirty = false)
+                    mutableElderSelection.value = ElderPatientSelectionState.Ready(targetId)
+                }
+            } else {
+                val remoteDoc = remote.get()
+                ensureActive()
+                if (elderPatientStore.read(uid).dirty) return@withLock
+                val remoteId = remoteDoc?.patientId
+                val isValidInRoom = remoteId == null || (
+                    database.patientDao().find(remoteId) != null &&
+                        database.syncDao().find(SyncCollection.PATIENTS.path, remoteId)?.deleted != true
+                )
+                if (!isValidInRoom) {
+                    elderPatientStore.write(uid, null, dirty = true)
+                    mutableElderSelection.value = ElderPatientSelectionState.Ready(null)
+                    remote.set(null)
+                    ensureActive()
+                    if (elderPatientStore.read(uid).patientId == null) {
+                        elderPatientStore.write(uid, null, dirty = false)
+                    }
+                } else {
+                    elderPatientStore.write(uid, remoteId, dirty = false)
+                    mutableElderSelection.value = ElderPatientSelectionState.Ready(remoteId)
+                }
+            }
+        }
+    }
+
+    val elderPatient: ElderPatientRepository = object : ElderPatientRepository {
+        override fun observeSelection(): StateFlow<ElderPatientSelectionState> = mutableElderSelection.asStateFlow()
+
+        override suspend fun selectPatient(patientId: String?): AppResult<Unit> = elderMutex.withLock {
+            repositoryResult {
+                ensureActive()
+                if (patientId != null) {
+                    SyncCodec.validId(patientId)
+                    val activePatient = database.withTransaction {
+                        ensureActive()
+                        database.patientDao().find(patientId) != null &&
+                            database.syncDao().find(SyncCollection.PATIENTS.path, patientId)?.deleted != true
+                    }
+                    require(activePatient) { "Solo puedes mostrar en Usuario una ficha activa de esta cuenta" }
+                }
+                elderPatientStore.write(uid, patientId, dirty = true)
+                mutableElderSelection.value = ElderPatientSelectionState.Ready(patientId)
+                if (syncController != null) {
+                    syncController.requestSync()
+                } else if (resolvedElderRemote != null) {
+                    // En pruebas/sesiones sin SyncController, intentar envío directo manteniendo caché durable si falla red.
+                    try {
+                        resolvedElderRemote.set(patientId)
+                        ensureActive()
+                        if (elderPatientStore.read(uid).patientId == patientId) {
+                            elderPatientStore.write(uid, patientId, dirty = false)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Conserva selección durable con dirty=true para sincronizar al reconectar.
+                    }
+                }
+                Unit
+            }
+        }
+
+        override suspend fun clearIfMatching(patientId: String): AppResult<Unit> = elderMutex.withLock {
+            repositoryResult {
+                ensureActive()
+                val current = elderPatientStore.read(uid)
+                if (current.patientId != patientId) return@repositoryResult
+                elderPatientStore.write(uid, null, dirty = true)
+                mutableElderSelection.value = ElderPatientSelectionState.Ready(null)
+                if (syncController != null) {
+                    syncController.requestSync()
+                } else if (resolvedElderRemote != null) {
+                    try {
+                        resolvedElderRemote.set(null)
+                        ensureActive()
+                        if (elderPatientStore.read(uid).patientId == null) {
+                            elderPatientStore.write(uid, null, dirty = false)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Reintentará al reconectar.
+                    }
+                }
+                Unit
+            }
+        }
+
+        override suspend fun sync(): AppResult<Unit> = repositoryResult {
+            syncElderPatientInternal()
+        }
+    }
+
     val patients: PatientRepository = object : PatientRepository {
         override fun observeAll() = observe { patients.observeAll() }
         override suspend fun create(patient: Patient) = write(SyncCollection.PATIENTS, patient.id) { patients.create(patient) }
         override suspend fun update(patient: Patient) = write(SyncCollection.PATIENTS, patient.id) { patients.update(patient) }
+        override suspend fun delete(patientId: String) = deletePatientLogical(patientId)
     }
     val treatments: TreatmentRepository = object : TreatmentRepository {
         override fun observeAll(patientId: String?) = observe { treatments.observeAll(patientId) }
@@ -123,6 +284,30 @@ class AccountDataSession internal constructor(
         override fun observeAll(patientId: String?) = observe { alerts.observeAll(patientId) }
         override suspend fun create(alert: AppAlert) = write(SyncCollection.ALERTS, alert.id) { alerts.create(alert) }
         override suspend fun markRead(id: String) = write(SyncCollection.ALERTS, id) { alerts.markRead(id) }
+    }
+    val prescriptionAssistant: PrescriptionAssistantRepository = object : PrescriptionAssistantRepository {
+        override suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft> =
+            repositoryResult {
+                ensureActive()
+                val result = prescriptionAssistant.extractFromImage(patientId, imageUri)
+                ensureActive()
+                when (result) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> throw RepositoryException(result.error)
+                }
+            }
+    }
+
+    val careSummary: CareSummaryRepository = CareSummaryRepository { snapshot ->
+        repositoryResult {
+            ensureActive()
+            val result = careSummary.summarize(snapshot)
+            ensureActive()
+            when (result) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> throw RepositoryException(result.error)
+            }
+        }
     }
 
     private companion object {

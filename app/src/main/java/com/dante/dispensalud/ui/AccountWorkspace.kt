@@ -15,6 +15,7 @@ import com.dante.dispensalud.domain.auth.AuthUser
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
 import com.dante.dispensalud.viewmodel.AccountWorkspaceState
+import com.dante.dispensalud.viewmodel.DeviceViewModel
 
 @Composable
 internal fun AccountWorkspace(
@@ -25,16 +26,23 @@ internal fun AccountWorkspace(
     onSignOut: () -> Unit,
     accountContent: @Composable () -> Unit,
     syncContent: @Composable () -> Unit = {},
+    deviceViewModel: DeviceViewModel? = null,
 ) {
     val ready = state as? AccountWorkspaceState.Ready
     if (ready != null && ready.session.uid == user.uid && ready.session.isActive) {
         // Cada nueva sesión tiene navegación, formularios y ViewModels propios, incluso para el mismo UID.
         key(ready.session.instanceId) {
-            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
-            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                PatientWorkspace(demoMode = false, onExit = onSignOut, factory = ready.factory,
-                    exitEnabled = !signingOut, accountContent = accountContent, syncContent = syncContent)
+            // The session ViewModel owns this store across Activity recreation and clears it on logout.
+            CompositionLocalProvider(LocalViewModelStoreOwner provides ready) {
+                PatientWorkspace(
+                    demoMode = false,
+                    onExit = onSignOut,
+                    factory = ready.factory,
+                    exitEnabled = !signingOut,
+                    accountContent = accountContent,
+                    syncContent = syncContent,
+                    deviceViewModel = deviceViewModel,
+                )
             }
         }
     } else {

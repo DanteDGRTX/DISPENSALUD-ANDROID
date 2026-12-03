@@ -58,6 +58,14 @@ service cloud.firestore {
     function profile(id,b,deleted) {
       return id == 'presentation' && !deleted && b.keys().hasAll(['profile']) && b.keys().hasOnly(['profile']) && b.profile in ['Usuario','Cuidador'];
     }
+    function elderPatientSetting(uid, d) {
+      return d.keys().hasAll(['schemaVersion','ownerUid','patientId','updatedAt'])
+        && d.keys().hasOnly(['schemaVersion','ownerUid','patientId','updatedAt'])
+        && d.schemaVersion is int && d.schemaVersion == 1
+        && d.ownerUid == uid
+        && (d.patientId == null || parent(uid, 'patients', d.patientId, false))
+        && d.updatedAt is timestamp && d.updatedAt == request.time;
+    }
     function body(uid,kind,id,d) {
       return (kind == 'patients' && patient(d.body)) || (kind == 'treatments' && treatment(uid,d.body,d.deleted))
         || (kind == 'doseEvents' && dose(uid,id,d.body,d.deleted)) || (kind == 'alerts' && alert(uid,d.body,d.deleted))
@@ -93,6 +101,11 @@ service cloud.firestore {
         && (!resource.data.deleted || request.resource.data.deleted)
         && identity(kind,request.resource.data,resource.data)
         && (kind != 'treatments' || scheduleRevision(request.resource.data,resource.data));
+      allow delete: if false;
+    }
+    match /users/{uid}/settings/elderPatient {
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && elderPatientSetting(uid, request.resource.data);
       allow delete: if false;
     }
     match /{document=**} { allow read, write: if false; }

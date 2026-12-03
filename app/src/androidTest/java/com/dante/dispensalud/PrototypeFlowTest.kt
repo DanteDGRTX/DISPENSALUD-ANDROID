@@ -25,16 +25,24 @@ class PrototypeFlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun waitText(text: String) {
-        ui.waitUntil(15_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        try { ui.waitUntil(15_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+        catch(error:Throwable) {
+            File(ui.activity.cacheDir,"prototype-failure.txt").writeText(ui.onRoot().printToString())
+            screenshot("prototype-failure")
+            throw error
+        }
     }
 
     private fun reveal(text: String) {
+        // An edited TextField is already visible before its asynchronous save
+        // finishes. Wait for the persisted row before recreating/navigating.
+        val target = hasText(text) and !hasSetTextAction()
         ui.waitUntil(15_000) {
             try {
-                if (ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()) {
-                    ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+                if (ui.onAllNodes(target).fetchSemanticsNodes().isEmpty()) {
+                    ui.onNode(hasScrollToNodeAction()).performScrollToNode(target)
                 }
-                ui.onNodeWithText(text).performScrollTo()
+                ui.onNode(target).performScrollTo()
                 true
             } catch (_: AssertionError) { false }
         }
@@ -77,20 +85,19 @@ class PrototypeFlowTest {
         fill("Medicamento *", medicine)
         fill("Dosis indicada *", "Dato académico")
         fill("Horarios *", "08:00, 20:00")
-        fill("Compartimento *", "2")
+        fill("Casilla física *", "2")
         click("Guardar tratamiento")
         waitText("Tratamientos")
         click("Editar tratamiento")
         val edited = "Tratamiento editado $suffix"
         fill("Medicamento *", edited)
         click("Guardar tratamiento")
-        waitText("Tratamientos")
         reveal(edited)
-        ui.onNodeWithText(edited).performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText(edited) and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
         screenshot("treatments")
         ui.activityRule.scenario.recreate()
-        waitText(edited)
-        ui.onNodeWithText(edited).performScrollTo().assertIsDisplayed()
+        reveal(edited)
+        ui.onNode(hasText(edited) and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Volver").performClick()
         waitText("Buscar por nombre")
         ui.onNodeWithText("Historial", useUnmergedTree = true).performClick()
@@ -99,12 +106,13 @@ class PrototypeFlowTest {
         fill("Desde (AAAA-MM-DD)", "2026-02-30")
         click("Aplicar filtros")
         waitText("Desde: usa una fecha válida con formato AAAA-MM-DD")
-        click("Limpiar filtros")
+        ui.onAllNodesWithText("Limpiar filtros")[0].performScrollTo().performClick()
         click("Mostrar")
         fill("Desde (AAAA-MM-DD)", "2099-01-01")
         click("Aplicar filtros")
         waitText("Sin eventos para mostrar")
-        click("Limpiar filtros")
+        // Both the filter card and the empty-state action can reset the filter.
+        ui.onAllNodesWithText("Limpiar filtros")[0].performScrollTo().performClick()
         waitText("Adherencia registrada")
         ui.onNodeWithText("Adherencia registrada").performScrollTo()
         screenshot("history")

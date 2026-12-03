@@ -43,11 +43,13 @@ fun validatePatientForm(
 
 fun validateTreatmentForm(patientId: String, original: Treatment?, medicine: String, dose: String, times: String,
     compartment: String, start: String, end: String, active: Boolean): Treatment {
+    require(compartment.trim().toIntOrNull() in 1..4) { "El dispensador tiene cuatro casillas: ingresa un número del 1 al 4" }
+
     val slots = times.split(',').map { time ->
         require(time.trim().matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d"))) { "Horarios: usa HH:mm separados por comas, por ejemplo 08:00, 20:00" }
         LocalTime.parse(time.trim())
     }.sorted()
-    val slot = compartment.trim().toIntOrNull() ?: throw IllegalArgumentException("Indica un compartimento del 1 al 28")
+    val slot = compartment.trim().toIntOrNull() ?: throw IllegalArgumentException("Indica una casilla del 1 al 4")
     val from = parseFormDate(start, "Fecha de inicio")
     val until = end.takeIf { it.isNotBlank() }?.let { parseFormDate(it, "Fecha final") }
     return if (original == null) Treatment(patientId = patientId, medicamento = medicine.trim(), dosis = dose.trim(), horarios = slots,

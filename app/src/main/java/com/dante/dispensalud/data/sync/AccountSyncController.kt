@@ -23,6 +23,8 @@ internal class AccountSyncController(
     private val profiles: ProfilePreferences?,
     private val clock: Clock,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val afterSync: (suspend () -> Unit)? = null,
+    private val extraPendingCount: () -> Int = { 0 },
 ) : AccountSync {
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + dispatcher)
@@ -41,7 +43,7 @@ internal class AccountSyncController(
             journal.db.syncDao().observePendingCount().collect {
                 cycle.withLock {
                     val rows = journal.db.syncDao().all()
-                    val count = rows.count { it.dirty }
+                    val count = rows.count { it.dirty } + extraPendingCount()
                     publish { it.copy(pendingCount = count, conflictCount = rows.count { row -> row.conflictPayload != null },
                         status = if (count > 0 && it.status in setOf(SyncStatus.INACTIVE, SyncStatus.SYNCED)) SyncStatus.PENDING else it.status) }
                 }
@@ -52,7 +54,9 @@ internal class AccountSyncController(
         scope.launch {
             foreground.collectLatest { open ->
                 if (!open) {
-                    publish { it.copy(status = if (it.pendingCount > 0) SyncStatus.PENDING else SyncStatus.INACTIVE) }
+                    val count = runCatching { journal.db.syncDao().all().count { it.dirty } + extraPendingCount() }
+                        .getOrElse { maxOf(state.value.pendingCount, extraPendingCount()) }
+                    publish { it.copy(pendingCount = count, status = if (count > 0) SyncStatus.PENDING else SyncStatus.INACTIVE) }
                     return@collectLatest
                 }
                 var backoff = 5_000L
@@ -67,7 +71,21 @@ internal class AccountSyncController(
         }
     }
 
-    override fun requestSync() { if (!stopped) signals.trySend(Unit) }
+    override fun requestSync() {
+        if (!stopped) {
+            val extra = extraPendingCount()
+            if (extra > 0) {
+                publish { previous ->
+                    val nextCount = maxOf(previous.pendingCount, extra)
+                    previous.copy(
+                        pendingCount = nextCount,
+                        status = if (previous.status in setOf(SyncStatus.INACTIVE, SyncStatus.SYNCED)) SyncStatus.PENDING else previous.status,
+                    )
+                }
+            }
+            signals.trySend(Unit)
+        }
+    }
     private fun ensureActive() { if (stopped || !allowed()) throw SyncProblem(SyncError.AUTHENTICATION) }
     fun stop() = synchronized(stateLock) { stopped = true; job.cancel(); mutableState.value = SyncState() }
     suspend fun awaitStopped() { job.join(); cycle.withLock {} }
@@ -99,9 +117,11 @@ internal class AccountSyncController(
                 journal.db.withTransaction { ensureActive(); journal.acknowledge(record, response); ensureActive() }
             }
             ensureActive()
+            afterSync?.invoke()
+            ensureActive()
             val rows = journal.db.syncDao().all()
             val conflicts = rows.count { it.conflictPayload != null }
-            val count = rows.count { it.dirty }
+            val count = rows.count { it.dirty } + extraPendingCount()
             publish { previous -> SyncState(if (conflicts > 0) SyncStatus.ERROR else if (count > 0) SyncStatus.PENDING else SyncStatus.SYNCED,
                 count, conflicts, if (conflicts > 0) SyncError.CONFLICT else null,
                 if (conflicts == 0 && count == 0) clock.millis() else previous.lastSuccessMillis) }
@@ -117,7 +137,18 @@ internal class AccountSyncController(
                 is IllegalArgumentException, is org.json.JSONException -> SyncError.INVALID_DATA
                 else -> SyncError.STORAGE
             }
-            publish { it.copy(status = SyncStatus.ERROR, error = reason) }
+            val counts = runCatching {
+                val rows = journal.db.syncDao().all()
+                (rows.count { it.dirty } + extraPendingCount()) to rows.count { it.conflictPayload != null }
+            }.getOrNull()
+            publish { previous ->
+                previous.copy(
+                    status = SyncStatus.ERROR,
+                    pendingCount = counts?.first ?: maxOf(previous.pendingCount, extraPendingCount()),
+                    conflictCount = counts?.second ?: previous.conflictCount,
+                    error = reason,
+                )
+            }
         }
     }
 

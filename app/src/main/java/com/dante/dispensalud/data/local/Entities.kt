@@ -53,7 +53,7 @@ data class TreatmentEntity(
     indices = [
         Index(value = ["treatmentId", "patientId"]),
         Index(value = ["patientId", "fechaHoraProgramada"]),
-        Index(value = ["treatmentId", "fechaHoraProgramada", "planKey"], unique = true),
+        Index(value = ["treatmentId", "fechaHoraProgramada", "planKey"]),
         Index(value = ["estado", "fechaHoraProgramada"]),
     ],
 )

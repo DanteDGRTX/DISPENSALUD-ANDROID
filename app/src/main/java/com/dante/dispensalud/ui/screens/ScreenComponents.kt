@@ -1,17 +1,23 @@
 package com.dante.dispensalud.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dante.dispensalud.domain.model.*
 import com.dante.dispensalud.ui.components.*
 import com.dante.dispensalud.ui.theme.DispensaludColors
+import com.dante.dispensalud.ui.theme.DispenserModulePalette
 import com.dante.dispensalud.ui.util.Formats
 import com.dante.dispensalud.viewmodel.UiState
 import com.dante.dispensalud.viewmodel.DoseActionsViewModel
@@ -55,8 +61,11 @@ internal fun PatientDirectory(state: UiState<List<Patient>>, onRetry: () -> Unit
 
 @Composable
 internal fun rememberNow(): Instant {
-    val now by produceState(Instant.now()) {
-        while (true) { value = Instant.now(); delay(30_000) }
+    val now by produceState(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)) {
+        while (true) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { delay(30_000) }
+            value = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        }
     }
     return now
 }
@@ -70,7 +79,37 @@ internal fun DoseCard(dose: DoseEvent, treatment: Treatment?, patientName: Strin
     DsCard {
         Text(treatment?.medicamento ?: "Tratamiento registrado", style = MaterialTheme.typography.titleMedium)
         if (patientName != null) Text(patientName, color = DispensaludColors.TextSecondary)
-        treatment?.let { Text(it.dosis, color = DispensaludColors.TextSecondary) }
+        treatment?.let {
+            val moduleVisual = DispenserModulePalette.forSlot(it.compartimento)
+            Text(it.dosis, color = DispensaludColors.TextSecondary)
+            if (moduleVisual != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(moduleVisual.accent)
+                            .border(1.dp, DispensaludColors.TextPrimary.copy(alpha = 0.35f), CircleShape),
+                    )
+                    Text(
+                        "Casilla física ${moduleVisual.slot} de ${DataConventions.PHYSICAL_COMPARTMENT_COUNT} · ${moduleVisual.colorName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = moduleVisual.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else {
+                Text(
+                    "Compartimento anterior ${it.compartimento}: requiere reasignación a casilla 1 a 4",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DispensaludColors.Warning,
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Text(Formats.dateTime(dose.fechaHoraProgramada), style = MaterialTheme.typography.titleSmall)
         dose.fechaHoraReal?.let { Text("Toma registrada: ${Formats.dateTime(it)}", style = MaterialTheme.typography.bodySmall) }

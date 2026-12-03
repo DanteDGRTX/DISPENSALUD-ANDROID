@@ -8,6 +8,9 @@ interface PatientRepository {
     fun observeAll(): Flow<AppResult<List<Patient>>>
     suspend fun create(patient: Patient): AppResult<Unit>
     suspend fun update(patient: Patient): AppResult<Unit>
+    /** Baja lógica en cascada (ficha, tratamientos, dosis y alertas). Nunca borra físicamente registros históricos. */
+    suspend fun delete(patientId: String): AppResult<Unit> =
+        AppResult.Failure(com.dante.dispensalud.domain.AppError(com.dante.dispensalud.domain.ErrorCode.REMOTE, "Eliminación de paciente no disponible en esta fuente"))
 }
 
 interface TreatmentRepository {
@@ -34,4 +37,18 @@ interface AlertRepository {
     fun observeAll(patientId: String? = null): Flow<AppResult<List<AppAlert>>>
     suspend fun create(alert: AppAlert): AppResult<Unit>
     suspend fun markRead(id: String): AppResult<Unit>
+}
+
+fun interface PrescriptionAssistantRepository {
+    suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft>
+}
+
+object UnavailablePrescriptionAssistantRepository : PrescriptionAssistantRepository {
+    override suspend fun extractFromImage(patientId: String, imageUri: String): AppResult<PrescriptionExtractionDraft> =
+        AppResult.Failure(
+            com.dante.dispensalud.domain.AppError(
+                com.dante.dispensalud.domain.ErrorCode.REMOTE,
+                "El servicio de extracción de recetas con IA aún no está disponible. Puedes completar el tratamiento manualmente.",
+            ),
+        )
 }
